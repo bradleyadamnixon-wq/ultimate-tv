@@ -22,7 +22,7 @@ function playableChannelVideos(c){return c?channelVideos(c).filter(v=>v.embeddab
 function watchSelection(id){let c=route==='TV Guide'&&s.channels.find(x=>x.number===selectedChannel),vs=playableChannelVideos(c),i=vs.findIndex(v=>v.id===id);if(i>=0)watch(id,vs.slice(i+1).map(v=>v.id),true);else watch(id)}
 function home(){let f=feed(),l=feed({live:true});return `<div class="hero"><div class="eyebrow">Your subscriptions. Your schedule.</div><h1>What are we watching?</h1><p>Explore your personalised network, catch up with creators and tune into public streams. ${s.lastSync?'Last library sync: '+esc(date(s.lastSync)):'Connect the free YouTube Data API to populate your library automatically.'}</p><div class="actions"><button data-act="go" data-id="TV Guide">Browse TV guide</button><button class="secondary" data-act="go" data-id="Sources">Import your sources</button><button class="secondary" data-act="${s.key?'refresh':'go'}" data-id="Settings">${s.key?'Refresh library':'Connect YouTube'}</button></div></div><div class="stats"><div class="stat"><strong>${s.sources.length}</strong><small>Imported creators</small></div><div class="stat"><strong>${s.channels.length}</strong><small>Custom channels</small></div><div class="stat"><strong>${f.length}</strong><small>Available titles</small></div><div class="stat"><strong>${l.filter(v=>v.state==='live').length}</strong><small>Live at last check</small></div></div>${l.length?'<h2>Live & upcoming</h2>'+cards(l.slice(0,8)):''}<h2>${s.lastSync?'Fresh from your subscriptions':'Starter picks · open on YouTube'}</h2>${cards(f.slice(0,12))}<h2>Your network</h2><div class="network">${s.channels.filter(c=>c.category!=='Family').map(station).join('')}</div>`}
 function browse(){let fam=route==='Family', f=feed({family:fam});if(route==='Sports')f=f.filter(v=>['Football','Wrestling','Sports'].includes(source(v.handle)?.category));if(route==='Podcasts')f=f.filter(v=>v.duration>=1200&&(/podcast|interview|episode|discussion|review|watchalong/i.test(v.title)||['SteveAndLarson','InsideTheRopes','WrestleTalk','Cultaholic','KevinSmith'].includes(v.handle)));if(cat!=='All')f=f.filter(v=>source(v.handle)?.category===cat);if(query)f=f.filter(v=>(title(v)+' '+source(v.handle)?.name).toLowerCase().includes(query.toLowerCase()));let cats=[...new Set(feed({family:fam}).map(v=>source(v.handle)?.category))].filter(Boolean);return heading(route,route==='Podcasts'?'Long-form episodes and interviews, with visible video playback.':'Browse public uploads from your selected creators.')+`<div class="toolbar"><input id="search" placeholder="Filter videos or creators" value="${esc(query)}"><select id="category">${['All',...cats].map(x=>`<option ${x===cat?'selected':''}>${esc(x)}</option>`).join('')}</select><button class="secondary" data-act="filter">Filter</button></div>${cards(f)}`}
-function guide(){if(selectedChannel){let c=s.channels.find(x=>x.number===selectedChannel);if(c)return `<button class="ghost" data-act="backguide">← All channels</button>${heading(c.number+' · '+c.name,'Custom on-demand channel. Programmes play in order until the queue finishes.')}<div class="actions"><button data-act="tune" data-id="${esc(c.number)}">▶ Play channel continuously</button><button class="secondary" data-act="editstation" data-id="${esc(c.number)}">Edit channel</button></div><h2>Programme library</h2>${cards(channelVideos(c))}<h2>Creators</h2>${c.handles.map(h=>`<p><a href="${creatorLink(h)}" target="_blank" rel="noopener">${esc(source(h)?.name||h)} ↗</a></p>`).join('')}`}
+function guide(){if(selectedChannel){let c=s.channels.find(x=>x.number===selectedChannel);if(c)return `<button class="ghost" data-act="backguide">← All channels</button>${heading(c.number+' · '+c.name,'Custom on-demand channel. Programmes play in YouTube’s native playlist until the queue finishes.')}<div class="actions"><button data-act="tune" data-id="${esc(c.number)}">▶ Play channel continuously</button><button class="secondary" data-act="editstation" data-id="${esc(c.number)}">Edit channel</button></div><h2>Programme library</h2>${cards(channelVideos(c))}<h2>Creators</h2>${c.handles.map(h=>`<p><a href="${creatorLink(h)}" target="_blank" rel="noopener">${esc(source(h)?.name||h)} ↗</a></p>`).join('')}`}
 const start=Math.floor(now()/1800000)*1800000;return heading('TV guide','Personal programme plan built from actual known durations. This is not a live broadcast schedule.')+`<div class="toolbar"><span class="pill">${esc(date(start))} · local time</span><button class="secondary" data-act="newstation">+ Custom channel</button></div><div class="guide">${s.channels.filter(c=>c.category!=='Family').map(c=>{let t=start;let v=channelVideos(c).filter(v=>v.duration>0).slice(0,4);return `<div class="guide-row"><div class="guide-name"><small>CH ${esc(c.number)}</small><button class="ghost" data-act="station" data-id="${esc(c.number)}">${esc(c.name)}</button></div><div class="guide-programmes">${v.length?v.map(x=>{let a=t;t+=x.duration*1000;return `<button class="programme" style="flex:${Math.max(1,x.duration/900)}" data-act="watch" data-id="${x.id}"><small>${clock(a)}–${clock(t)}</small>${esc(title(x))}</button>`}).join(''):'<span class="muted" style="padding:12px">Awaiting video durations · sync library</span>'}</div></div>`}).join('')}</div>`}
 function live(){let f=feed({live:true});return heading('Live & upcoming','Actual YouTube broadcast statuses at the last successful check; not guaranteed to be live now.')+`<div class="toolbar"><button data-act="checklive">Check live sources</button><span class="muted">${s.lastLive?'Last check '+esc(date(s.lastLive)):'No live check yet'}</span></div><h2>Live at last check</h2>${cards(f.filter(v=>v.state==='live'),'No confirmed live broadcasts in the checked sources.')}<h2>Coming up</h2>${cards(f.filter(v=>v.state==='upcoming'),'No upcoming streams found in the checked sources.')}<h2>Live-capable creators</h2><div class="network">${s.sources.filter(x=>x.live&&active(x)).map(x=>`<a class="station" href="${creatorLink(x.handle,'streams')}" target="_blank" rel="noopener"><strong>${esc(x.name)}</strong><small>Open YouTube streams ↗</small></a>`).join('')}</div>`}
 function library(){let a=all();return heading('My library','Saved videos and playback progress, stored on this device.')+`<div class="toolbar"><input id="addurl" placeholder="Paste a YouTube video URL"><button data-act="addvideo">Add video</button></div><h2>Continue watching</h2>${cards(a.filter(v=>s.history[v.id]?.time>0).sort((a,b)=>s.history[b.id].at-s.history[a.id].at),'No playback progress recorded yet.')}<h2>Watchlist</h2>${cards(a.filter(v=>s.saved.includes(v.id)),'Your watchlist is empty.')}<h2>Catch up · last seven days</h2>${cards(feed().filter(v=>now()-new Date(v.published).getTime()<7*day),'No recent uploads cached yet.')}`}
@@ -41,7 +41,68 @@ function modal(html){$('modalbody').innerHTML=html;if(!$('modal').open)$('modal'
 let nextProgramme=null;
 function closePlayer(){nextProgramme=null;playerEpoch++;clearInterval(progressTimer);clearTimeout(sleepTimer);try{player?.destroy()}catch{}player=null;queue=[];if($('modal').open)$('modal').close();$('modalbody').innerHTML='';render()}
 let ytPromise;function loadYT(){if(window.YT?.Player)return Promise.resolve(window.YT);if(!ytPromise)ytPromise=new Promise((res,rej)=>{window.onYouTubeIframeAPIReady=()=>res(window.YT);let tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';tag.onerror=()=>rej(Error('Player API unavailable'));document.head.append(tag);setTimeout(()=>rej(Error('Player API timed out')),15000)}).catch(e=>{ytPromise=null;throw e});return ytPromise}
+function channelEmbed(ids){
+  const params='playsinline=1&autoplay=0&enablejsapi=1'+(location.origin==='null'?'':'&origin='+encodeURIComponent(location.origin))+(ids.length>1?'&playlist='+encodeURIComponent(ids.slice(1).join(',')):'');
+  return '<iframe class="player" title="YouTube channel playlist" src="https://www.youtube.com/embed/'+ids[0]+'?'+esc(params)+'" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>';
+}
+async function watchNativeChannel(id,q=[]){
+  const byId=new Map(all().filter(v=>v.source==='api'&&v.embeddable&&!['live','upcoming'].includes(v.state)).map(v=>[v.id,v]));
+  const ids=[...new Set([id,...q])].filter(i=>byId.has(i));
+  if(!ids.length||location.origin==='null')return watch(id,[],false);
+  const size=50;let start=0,batch=ids.slice(0,size),pos=0,ready=false,played=false;
+  clearInterval(progressTimer);clearTimeout(sleepTimer);const epoch=++playerEpoch;
+  try{player?.destroy()}catch{}player=null;queue=ids.slice(1);
+  const current=()=>epoch===playerEpoch&&$('modal').open;
+  const status=t=>{if(current())$('playstatus').textContent=t};
+  const showResume=b=>{if(current())$('resumequeue').hidden=!b};
+  function labels(){
+    if(!current())return;const v=byId.get(ids[pos]),n=byId.get(ids[pos+1]);
+    $('nowtitle').textContent=title(v);$('nowlink').href=link(v.id);const b=$('nowsave');b.dataset.id=v.id;b.textContent=s.saved.includes(v.id)?'✓ Saved':'Save';
+    $('nextprogramme').textContent=n?'Up next: '+title(n)+' · '+(ids.length-pos-1)+' remaining':'Last programme in this queue';
+    $('nextbutton').hidden=pos>=ids.length-1;queue=ids.slice(pos+1);
+  }
+  function readPosition(){
+    if(!ready||!player)return;
+    let i=-1;
+    try{const url=player.getVideoUrl();const match=url.match(/[?&]v=([a-zA-Z0-9_-]{11})/);if(match)i=batch.indexOf(match[1])}catch{}
+    if(i<0)try{const n=player.getPlaylistIndex();if(Number.isInteger(n)&&n>=0&&n<batch.length)i=n}catch{}
+    if(i<0)return;
+    const next=start+i;if(next!==pos){pos=next;played=false;labels()}
+  }
+  function nextBatch(n){
+    if(!ready||!player){watchNativeChannel(ids[n],ids.slice(n+1));return}
+    start=n;pos=n;batch=ids.slice(n,n+size);played=false;labels();
+    try{player.loadPlaylist({playlist:batch,index:0,startSeconds:0});status('Loading next playlist batch…')}catch{watchNativeChannel(ids[n],ids.slice(n+1))}
+  }
+  nextProgramme=()=>{
+    if(!current())return;readPosition();if(pos>=ids.length-1)return;
+    const n=pos+1;if(!ready||!player){watchNativeChannel(ids[n],ids.slice(n+1));return}
+    if(n>=start+batch.length){nextBatch(n);return}
+    try{player.playVideoAt(n-start);status('Loading next programme…')}catch{watchNativeChannel(ids[n],ids.slice(n+1))}
+  };
+  modal('<div class="modalhead"><h2 id="nowtitle"></h2><button data-act="close">Close</button></div><div id="playerwrap">'+channelEmbed(batch)+'</div><div class="toolbar"><a id="nowlink" target="_blank" rel="noopener">Open on YouTube ↗</a><button id="nowsave" class="secondary" data-act="save">Save</button><button id="nextbutton" data-act="next">Next programme ›</button><button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button><label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label></div><p id="nextprogramme"></p><p id="playstatus">Press play inside YouTube to start its built-in playlist. Channel player v1.3.</p>');
+  labels();
+  try{
+    const Y=await loadYT();if(!current())return;
+    player=new Y.Player($('playerwrap').querySelector('iframe'),{events:{
+      onReady:()=>{if(!current())return;ready=true;readPosition();status('Channel player v1.3 · press play inside YouTube to start its native playlist.');progressTimer=setInterval(()=>{
+        if(!current())return;readPosition();try{if(player.getPlayerState()===1){played=true;s.history[ids[pos]]={time:Math.floor(player.getCurrentTime()),at:now()};save()}}catch{}
+      },2000)},
+      onStateChange:e=>{if(!current())return;
+        if(e.data===0&&played){const ended=pos;played=false;s.history[ids[ended]]={time:0,at:now()};save();
+          if(ended===start+batch.length-1&&ended<ids.length-1&&!document.hidden){nextBatch(ended+1);return}
+          if(ended===ids.length-1){status('Channel queue finished.');return}
+          status('YouTube is advancing to the next programme…');return}
+        readPosition();
+        if(e.data===1){played=true;showResume(false);status('Channel player v1.3 · native playlist playing.')}
+      },
+      onAutoplayBlocked:()=>{status('Browser blocked playback. Press Continue playback or the YouTube play button.');showResume(true)},
+      onError:e=>{if(!current())return;played=false;status('YouTube player error '+e.data+'. Use Next programme or the YouTube player’s playlist controls.')}
+    }})
+  }catch(e){status('Player controls could not connect. The native YouTube playlist can still advance; use its own controls.')}
+}
 async function watch(id,q=[],channelMode=false){
+  if(channelMode)return watchNativeChannel(id,q);
   let v=all().find(v=>v.id===id);if(!v)return;
   clearInterval(progressTimer);clearTimeout(sleepTimer);nextProgramme=null;
   const epoch=++playerEpoch;try{player?.destroy()}catch{}player=null;
