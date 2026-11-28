@@ -49,57 +49,81 @@ async function watchNativeChannel(id,q=[]){
   const byId=new Map(all().filter(v=>v.source==='api'&&v.embeddable&&!['live','upcoming'].includes(v.state)).map(v=>[v.id,v]));
   const ids=[...new Set([id,...q])].filter(i=>byId.has(i));
   if(!ids.length||location.origin==='null')return watch(id,[],false);
-  const size=50;let start=0,batch=ids.slice(0,size),pos=0,ready=false,played=false;
+  const size=50;let start=0,batch=ids.slice(0,size),pos=0,ready=false,played=false,ended=null,attempt=null,blocked=false,apiState='connecting',lastState='unknown',actualCount='unknown',lastAction='Waiting for player',lastError='none',lastSaved=0;
   clearInterval(progressTimer);clearTimeout(sleepTimer);const epoch=++playerEpoch;
   try{player?.destroy()}catch{}player=null;queue=ids.slice(1);
   const current=()=>epoch===playerEpoch&&$('modal').open;
   const status=t=>{if(current())$('playstatus').textContent=t};
   const showResume=b=>{if(current())$('resumequeue').hidden=!b};
+  const report=()=>{if(!current())return;$('queuedebug').textContent='v1.4 | API: '+apiState+' | Queue: '+ids.length+' | YouTube playlist: '+actualCount+' | Programme: '+(pos+1)+'/'+ids.length+' | Player state: '+lastState+' | Action: '+lastAction+' | Error: '+lastError;};
   function labels(){
     if(!current())return;const v=byId.get(ids[pos]),n=byId.get(ids[pos+1]);
     $('nowtitle').textContent=title(v);$('nowlink').href=link(v.id);const b=$('nowsave');b.dataset.id=v.id;b.textContent=s.saved.includes(v.id)?'✓ Saved':'Save';
     $('nextprogramme').textContent=n?'Up next: '+title(n)+' · '+(ids.length-pos-1)+' remaining':'Last programme in this queue';
-    $('nextbutton').hidden=pos>=ids.length-1;queue=ids.slice(pos+1);
+    $('nextbutton').hidden=pos>=ids.length-1;queue=ids.slice(pos+1);report();
   }
-  function readPosition(){
-    if(!ready||!player)return;
-    let i=-1;
-    try{const url=player.getVideoUrl();const match=url.match(/[?&]v=([a-zA-Z0-9_-]{11})/);if(match)i=batch.indexOf(match[1])}catch{}
-    if(i<0)try{const n=player.getPlaylistIndex();if(Number.isInteger(n)&&n>=0&&n<batch.length)i=n}catch{}
-    if(i<0)return;
-    const next=start+i;if(next!==pos){pos=next;played=false;labels()}
+  function snapshot(){
+    let index=-1,state=null;
+    if(!ready||!player)return {index,state};
+    try{state=player.getPlayerState();lastState=({[-1]:'unstarted',0:'ended',1:'playing',2:'paused',3:'buffering',5:'cued'})[state]||String(state)}catch{}
+    try{const list=player.getPlaylist();if(Array.isArray(list))actualCount=list.length}catch{}
+    try{const url=player.getVideoUrl();const m=url.match(/[?&]v=([a-zA-Z0-9_-]{11})/);if(m)index=ids.indexOf(m[1])}catch{}
+    if(index<0)try{const n=player.getPlaylistIndex();const list=player.getPlaylist();if(Array.isArray(list)&&Number.isInteger(n)&&n>=0)index=ids.indexOf(list[n])}catch{}
+    return {index,state};
   }
-  function nextBatch(n){
+  function observe(index,state){
+    if(index>=0&&index!==pos){pos=index;played=false;ended=null;attempt=null;labels()}
+    if(state===1){played=true;ended=null;attempt=null;blocked=false;showResume(false)}
+  }
+  function requestNext(n,force=false){
+    if(!current()||n>=ids.length||n<0)return;
     if(!ready||!player){watchNativeChannel(ids[n],ids.slice(n+1));return}
-    start=n;pos=n;batch=ids.slice(n,n+size);played=false;labels();
-    try{player.loadPlaylist({playlist:batch,index:0,startSeconds:0});status('Loading next playlist batch…')}catch{watchNativeChannel(ids[n],ids.slice(n+1))}
+    blocked=false;ended=null;attempt={target:n,at:now(),retried:force};lastAction=force?'Reloading remaining playlist':'Requesting next programme';status(lastAction+'…');report();
+    try{
+      const list=player.getPlaylist();const local=Array.isArray(list)?list.indexOf(ids[n]):-1;
+      if(!force&&local>=0){player.playVideoAt(local);return}
+      start=n;batch=ids.slice(n,n+size);player.loadPlaylist({playlist:batch,index:0,startSeconds:0});
+    }catch(e){lastError='Next command failed';status('Could not start next programme. Try Next programme or YouTube controls.');report()}
   }
-  nextProgramme=()=>{
-    if(!current())return;readPosition();if(pos>=ids.length-1)return;
-    const n=pos+1;if(!ready||!player){watchNativeChannel(ids[n],ids.slice(n+1));return}
-    if(n>=start+batch.length){nextBatch(n);return}
-    try{player.playVideoAt(n-start);status('Loading next programme…')}catch{watchNativeChannel(ids[n],ids.slice(n+1))}
-  };
-  modal('<div class="modalhead"><h2 id="nowtitle"></h2><button data-act="close">Close</button></div><div id="playerwrap">'+channelEmbed(batch)+'</div><div class="toolbar"><a id="nowlink" target="_blank" rel="noopener">Open on YouTube ↗</a><button id="nowsave" class="secondary" data-act="save">Save</button><button id="nextbutton" data-act="next">Next programme ›</button><button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button><label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label></div><p id="nextprogramme"></p><p id="playstatus">Press play inside YouTube to start its built-in playlist. Channel player v1.3.</p>');
+  function finish(){
+    if(!ended){ended={index:pos,at:now()};s.history[ids[pos]]={time:0,at:now()};save()}
+    played=false;
+    if(pos===ids.length-1){status('Channel queue finished.');lastAction='Queue finished'}
+    else{status('Waiting for YouTube to advance…');lastAction='End detected; checking transition'}
+    report();
+  }
+  function check(){
+    if(!current()||!ready)return;
+    const x=snapshot();observe(x.index,x.state);
+    if(x.state===0&&played)finish();
+    if(x.state===1&&now()-lastSaved>=5000){try{s.history[ids[pos]]={time:Math.floor(player.getCurrentTime()),at:now()};save();lastSaved=now()}catch{}}
+    if(!blocked&&!document.hidden){
+      if(ended&&pos===ended.index&&pos<ids.length-1&&x.index===pos&&x.state===0&&now()-ended.at>=3500&&!attempt)requestNext(pos+1);
+      else if(attempt&&now()-attempt.at>=7000){
+        if(x.index===attempt.target){attempt=null;lastAction='Next programme loaded';if(x.state===2||x.state===5||x.state===-1){status('Next programme loaded but not playing. Press Continue playback.');showResume(true)}}
+        else if(!attempt.retried&&x.state===0&&x.index===pos)requestNext(attempt.target,true);
+        else{attempt=null;status('Transition not confirmed. Press Next programme to retry.');lastAction='Transition unconfirmed'}
+      }
+    }
+    report();
+  }
+  nextProgramme=()=>{if(!current())return;const x=snapshot();observe(x.index,x.state);if(pos<ids.length-1)requestNext(pos+1)};
+  modal('<div class="modalhead"><h2 id="nowtitle"></h2><button data-act="close">Close</button></div><div id="playerwrap">'+channelEmbed(batch)+'</div><div class="toolbar"><a id="nowlink" target="_blank" rel="noopener">Open on YouTube ↗</a><button id="nowsave" class="secondary" data-act="save">Save</button><button id="nextbutton" data-act="next">Next programme ›</button><button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button><label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label></div><p id="nextprogramme"></p><p id="playstatus">Press play inside YouTube. Channel player v1.4.</p><details open><summary>Playback diagnostic</summary><p id="queuedebug" style="font-size:12px;overflow-wrap:anywhere"></p></details>');
   labels();
   try{
     const Y=await loadYT();if(!current())return;
     player=new Y.Player($('playerwrap').querySelector('iframe'),{events:{
-      onReady:()=>{if(!current())return;ready=true;readPosition();status('Channel player v1.3 · press play inside YouTube to start its native playlist.');progressTimer=setInterval(()=>{
-        if(!current())return;readPosition();try{if(player.getPlayerState()===1){played=true;s.history[ids[pos]]={time:Math.floor(player.getCurrentTime()),at:now()};save()}}catch{}
-      },2000)},
+      onReady:()=>{if(!current())return;ready=true;apiState='connected';status('Channel player v1.4 · press play inside YouTube.');check();progressTimer=setInterval(check,1000)},
       onStateChange:e=>{if(!current())return;
-        if(e.data===0&&played){const ended=pos;played=false;s.history[ids[ended]]={time:0,at:now()};save();
-          if(ended===start+batch.length-1&&ended<ids.length-1&&!document.hidden){nextBatch(ended+1);return}
-          if(ended===ids.length-1){status('Channel queue finished.');return}
-          status('YouTube is advancing to the next programme…');return}
-        readPosition();
-        if(e.data===1){played=true;showResume(false);status('Channel player v1.3 · native playlist playing.')}
+        if(e.data===0){if(played)finish();return}
+        const x=snapshot();observe(x.index,e.data);
+        if(e.data===1){status('Continuous channel playback enabled.');lastAction='Playing'}
+        report();
       },
-      onAutoplayBlocked:()=>{status('Browser blocked playback. Press Continue playback or the YouTube play button.');showResume(true)},
-      onError:e=>{if(!current())return;played=false;status('YouTube player error '+e.data+'. Use Next programme or the YouTube player’s playlist controls.')}
+      onAutoplayBlocked:()=>{if(!current())return;blocked=true;ended=null;attempt=null;lastAction='Autoplay blocked';status('Browser blocked automatic playback. Press Continue playback or the YouTube play button.');showResume(true);report()},
+      onError:e=>{if(!current())return;played=false;ended=null;attempt=null;lastError=String(e.data);status('YouTube player error '+e.data+'. Select Next programme to continue.');report()}
     }})
-  }catch(e){status('Player controls could not connect. The native YouTube playlist can still advance; use its own controls.')}
+  }catch(e){apiState='failed';lastError='Player API unavailable';status('Player API did not connect. Native playlist controls may still work.');report()}
 }
 async function watch(id,q=[],channelMode=false){
   if(channelMode)return watchNativeChannel(id,q);
