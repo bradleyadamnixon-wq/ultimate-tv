@@ -65,6 +65,10 @@ function tvPosition(plan,t){
 function tvBlocks(plan,t,count=4){const first=tvPosition(plan,t);return first?plan.items.slice(first.index,first.index+count):[]}
 function windowBlocks(c,from,to){let out=[],t=from;while(t<to){const plan=tvPlan(c,t);out.push(...plan.items.filter(x=>x.end>from&&x.start<to));const n=nextTVDay(t);if(n<=t)break;t=n}return out}
 function tvChannels(c){return s.channels.filter(x=>(x.category==='Family')===(c?.category==='Family')&&playableChannelVideos(x).some(v=>v.duration>=30)).sort((a,b)=>+a.number-+b.number)}
+function getTVQueue(c,chosenPlan,chosen){
+  const order=[],seen=new Set();for(const x of chosenPlan.items.slice(chosen.index)){if(seen.has(x.id)||order.length>=50)break;order.push(x.id);seen.add(x.id)}
+  return {order,offset:chosen.offset,scheduledStart:chosen.start,nextStart:chosenPlan.items[chosen.index+order.length]?.start||chosenPlan.finish};
+}
 function tuneTV(number,programme=null){
   const c=s.channels.find(x=>String(x.number)===String(number));if(!c)return;
   const t=now(),plan=tvPlan(c,t),current=tvPosition(plan,t);
@@ -74,10 +78,9 @@ function tuneTV(number,programme=null){
     const future=tvPlan(c,programme.start),match=tvPosition(future,programme.start);
     if(match&&match.id===programme.id&&match.start===programme.start){chosen={...match,offset:0};chosenPlan=future}
   }
-  const order=[],seen=new Set();for(const x of chosenPlan.items.slice(chosen.index)){if(seen.has(x.id)||order.length>=50)break;order.push(x.id);seen.add(x.id)}
-  if(!order.length)return;
+  const q=getTVQueue(c,chosenPlan,chosen);if(!q.order.length)return;
   route='TV Guide';selectedChannel=c.number;
-  watchNativeChannel(order[0],order.slice(1),{channel:c.number,offset:chosen.offset,scheduledStart:chosen.start,continuous:!programme||programme.start<=t||programme.continueTV===true,nextStart:chosenPlan.items[chosen.index+order.length]?.start||chosenPlan.finish});
+  watchNativeChannel(q.order[0],q.order.slice(1),{channel:c.number,offset:q.offset,scheduledStart:q.scheduledStart,continuous:!programme||programme.start<=t,nextStart:q.nextStart});
 }
 function changeTV(number,direction){
   const c=s.channels.find(x=>String(x.number)===String(number)),channels=tvChannels(c),i=channels.findIndex(x=>String(x.number)===String(number));
@@ -154,7 +157,7 @@ async function watchNativeChannel(id,q=[],tv={}){
   const ids=[...new Set([id,...q])].filter(i=>byId.has(i));
   if(!ids.length||location.origin==='null')return watch(id,[],false);
   const initialOffset=Math.max(0,Math.min(Math.floor(tv.offset||0),Math.max(0,(byId.get(ids[0]).duration||1)-1)));
-  const size=50;let start=0,batch=ids.slice(0,size),pos=0,ready=false,played=false,ended=null,attempt=null,blocked=false,apiState='connecting',lastState='unknown',actualCount='unknown',lastAction='Waiting for player',lastError='none',lastSaved=0;
+  const size=50;let start=0,batch=ids.slice(0,size),pos=0,ready=false,played=false,ended=null,attempt=null,blocked=false,apiState='connecting',lastState='unknown',actualCount='unknown',lastAction='Waiting for player',lastError='none',lastSaved=0,continuationPending=false;
   clearInterval(progressTimer);clearTimeout(sleepTimer);const epoch=++playerEpoch;
   try{player?.destroy()}catch{}player=null;queue=ids.slice(1);
   const current=()=>epoch===playerEpoch&&$('modal').open;
@@ -190,10 +193,20 @@ async function watchNativeChannel(id,q=[],tv={}){
       start=n;batch=ids.slice(n,n+size);player.loadPlaylist({playlist:batch,index:0,startSeconds:0});
     }catch(e){lastError='Next command failed';status('Could not start next programme. Try Next programme or YouTube controls.');report()}
   }
+  function extendChannel(){
+    if(!current()||document.hidden||+$('sleep')?.value||!tv.continuous||!ready||!player||!ended||pos!==ids.length-1)return;
+    const c=s.channels.find(x=>String(x.number)===String(tv.channel));if(!c)return;
+    const t=now(),next=Math.max(t,Number(tv.nextStart)||t),plan=tvPlan(c,next),p=tvPosition(plan,next);if(!p)return;
+    const q=getTVQueue(c,plan,p);if(!q.order.length)return;
+    for(const v of playableChannelVideos(c))byId.set(v.id,v);
+    ids.splice(0,ids.length,...q.order);tv.nextStart=q.nextStart;start=0;batch=ids.slice(0,size);pos=0;played=false;ended=null;attempt=null;blocked=false;labels();
+    $('tuneoffset').textContent='Continuing scheduled channel · '+fmt(q.offset)+' elapsed';lastAction='Loading next schedule';status(lastAction+'…');showResume(false);report();
+    try{player.loadPlaylist({playlist:batch,index:0,startSeconds:q.offset})}catch{status('Next schedule could not load. Retune using the channel selector.');showResume(true)}
+  }
   function finish(){
     if(!ended){ended={index:pos,at:now()};s.history[ids[pos]]={time:0,at:now()};save()}
     played=false;
-    if(pos===ids.length-1){status('Channel queue finished.');lastAction='Queue finished';if(tv.continuous&&!document.hidden&&!+$('sleep')?.value){lastAction='Continuing scheduled channel';setTimeout(()=>{if(current()&&!document.hidden&&!+$('sleep')?.value){const c=s.channels.find(x=>String(x.number)===String(tv.channel));if(c){const t=now(),next=Math.max(t,Number(tv.nextStart)||t);const p=tvPosition(tvPlan(c,next),next);if(p)tuneTV(c.number,{id:p.id,start:p.start,continueTV:true})}}},900)}}
+    if(pos===ids.length-1){status('Channel queue finished.');lastAction='Queue finished';if(tv.continuous&&!document.hidden&&!+$('sleep')?.value&&!continuationPending){continuationPending=true;lastAction='Continuing scheduled channel';setTimeout(()=>{continuationPending=false;extendChannel()},900)}}
     else{status('Waiting for YouTube to advance…');lastAction='End detected; checking transition'}
     report();
   }
