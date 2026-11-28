@@ -44,7 +44,7 @@ function tvBlocks(plan,t,count=4){
 }
 function tvChannels(c){return s.channels.filter(x=>(x.category==='Family')===(c?.category==='Family')&&playableChannelVideos(x).some(v=>v.duration>0)).sort((a,b)=>+a.number-+b.number)}
 function tuneTV(number,programme=null){
-  const c=s.channels.find(x=>x.number===number);if(!c)return;
+  const c=s.channels.find(x=>String(x.number)===String(number));if(!c)return;
   const t=now(),plan=tvPlan(c,t),current=tvPosition(plan,t);
   if(!current){notice('No playable programmes for this channel yet. Sync your library.');return}
   let chosen=current;
@@ -57,23 +57,30 @@ function tuneTV(number,programme=null){
   watchNativeChannel(order[0],order.slice(1),{channel:c.number,offset:chosen.offset,scheduledStart:chosen.start});
 }
 function changeTV(number,direction){
-  const c=s.channels.find(x=>x.number===number),channels=tvChannels(c),i=channels.findIndex(x=>x.number===number);
+  const c=s.channels.find(x=>String(x.number)===String(number)),channels=tvChannels(c),i=channels.findIndex(x=>String(x.number)===String(number));
   if(channels.length<2||i<0)return;
   tuneTV(channels[(i+direction+channels.length)%channels.length].number);
 }
 function tvRemote(number){
-  const c=s.channels.find(x=>x.number===number);if(!c)return '';
+  const c=s.channels.find(x=>String(x.number)===String(number));if(!c)return '';
   const channels=tvChannels(c),disabled=channels.length<2?' disabled':'';
-  return '<div class="toolbar" aria-label="Channel remote"><button data-act="channelprev" data-id="'+esc(number)+'"'+disabled+'>‹ CH −</button><select id="channelpick" aria-label="Change channel">'+channels.map(x=>'<option value="'+esc(x.number)+'"'+(x.number===number?' selected':'')+'>'+esc(x.number+' · '+x.name)+'</option>').join('')+'</select><button data-act="channelnext" data-id="'+esc(number)+'"'+disabled+'>CH + ›</button><button class="secondary" data-act="tvrestart">Start programme from beginning</button></div>';
+  return '<div class="tvremote" aria-label="Channel remote"><strong>TV REMOTE · CH '+esc(number)+'</strong><div class="toolbar"><button data-act="channelprev" data-id="'+esc(number)+'"'+disabled+'>‹ CH −</button><select id="channelpick" aria-label="Change channel">'+channels.map(x=>'<option value="'+esc(x.number)+'"'+(String(x.number)===String(number)?' selected':'')+'>'+esc(x.number+' · '+x.name)+'</option>').join('')+'</select><button data-act="channelnext" data-id="'+esc(number)+'"'+disabled+'>CH + ›</button><button class="secondary" data-act="tvrestart">Start programme from beginning</button></div></div>';
 }
-function watchSelection(id){let c=route==='TV Guide'&&s.channels.find(x=>x.number===selectedChannel),vs=playableChannelVideos(c),i=vs.findIndex(v=>v.id===id);if(i>=0)watchNativeChannel(id,vs.slice(i+1).concat(vs.slice(0,i)).map(v=>v.id),{channel:c.number,offset:0});else watch(id)}
+function watchSelection(id){
+  let c=route==='TV Guide'&&s.channels.find(x=>String(x.number)===String(selectedChannel));
+  let vs=playableChannelVideos(c),i=vs.findIndex(v=>v.id===id);
+  if(i<0){watch(id);return}
+  const t=now(),plan=tvPlan(c,t),p=tvPosition(plan,t);
+  if(p&&p.id===id){tuneTV(c.number);return}
+  watchNativeChannel(id,vs.slice(i+1).concat(vs.slice(0,i)).map(v=>v.id),{channel:c.number,offset:0});
+}
 function home(){let f=feed(),l=feed({live:true});return `<div class="hero"><div class="eyebrow">Your subscriptions. Your schedule.</div><h1>What are we watching?</h1><p>Explore your personalised network, catch up with creators and tune into public streams. ${s.lastSync?'Last library sync: '+esc(date(s.lastSync)):'Connect the free YouTube Data API to populate your library automatically.'}</p><div class="actions"><button data-act="go" data-id="TV Guide">Browse TV guide</button><button class="secondary" data-act="go" data-id="Sources">Import your sources</button><button class="secondary" data-act="${s.key?'refresh':'go'}" data-id="Settings">${s.key?'Refresh library':'Connect YouTube'}</button></div></div><div class="stats"><div class="stat"><strong>${s.sources.length}</strong><small>Imported creators</small></div><div class="stat"><strong>${s.channels.length}</strong><small>Custom channels</small></div><div class="stat"><strong>${f.length}</strong><small>Available titles</small></div><div class="stat"><strong>${l.filter(v=>v.state==='live').length}</strong><small>Live at last check</small></div></div>${l.length?'<h2>Live & upcoming</h2>'+cards(l.slice(0,8)):''}<h2>${s.lastSync?'Fresh from your subscriptions':'Starter picks · open on YouTube'}</h2>${cards(f.slice(0,12))}<h2>Your network</h2><div class="network">${s.channels.filter(c=>c.category!=='Family').map(station).join('')}</div>`}
 function browse(){let fam=route==='Family', f=feed({family:fam});if(route==='Sports')f=f.filter(v=>['Football','Wrestling','Sports'].includes(source(v.handle)?.category));if(route==='Podcasts')f=f.filter(v=>v.duration>=1200&&(/podcast|interview|episode|discussion|review|watchalong/i.test(v.title)||['SteveAndLarson','InsideTheRopes','WrestleTalk','Cultaholic','KevinSmith'].includes(v.handle)));if(cat!=='All')f=f.filter(v=>source(v.handle)?.category===cat);if(query)f=f.filter(v=>(title(v)+' '+source(v.handle)?.name).toLowerCase().includes(query.toLowerCase()));let cats=[...new Set(feed({family:fam}).map(v=>source(v.handle)?.category))].filter(Boolean);return heading(route,route==='Podcasts'?'Long-form episodes and interviews, with visible video playback.':'Browse public uploads from your selected creators.')+`<div class="toolbar"><input id="search" placeholder="Filter videos or creators" value="${esc(query)}"><select id="category">${['All',...cats].map(x=>`<option ${x===cat?'selected':''}>${esc(x)}</option>`).join('')}</select><button class="secondary" data-act="filter">Filter</button></div>${cards(f)}`}
 function guide(){
   const t=now();
-  if(selectedChannel){let c=s.channels.find(x=>x.number===selectedChannel);if(c){
+  if(selectedChannel){let c=s.channels.find(x=>String(x.number)===String(selectedChannel));if(c){
     const plan=tvPlan(c,t),p=tvPosition(plan,t),v=p&&all().find(x=>x.id===p.id);
-    return '<button class="ghost" data-act="backguide">← All channels</button>'+heading(c.number+' · '+c.name,'Tune in at the scheduled position or choose any programme from the beginning.')+'<div class="actions"><button data-act="tune" data-id="'+esc(c.number)+'">▶ Tune in now</button><button class="secondary" data-act="editstation" data-id="'+esc(c.number)+'">Edit channel</button></div>'+(v?'<div class="panel"><strong>On now · '+esc(clock(p.start))+'–'+esc(clock(p.end))+'</strong><p>'+esc(title(v))+' · '+esc(fmt(p.offset))+' elapsed</p></div>':'')+'<h2>Programme library · from beginning</h2>'+cards(channelVideos(c))+'<h2>Creators</h2>'+c.handles.map(h=>'<p><a href="'+creatorLink(h)+'" target="_blank" rel="noopener">'+esc(source(h)?.name||h)+' ↗</a></p>').join('');
+    return '<button class="ghost" data-act="backguide">← All channels</button>'+heading(c.number+' · '+c.name,'Tune in at the scheduled position or choose any programme from the beginning.')+'<div class="actions"><button data-act="tune" data-id="'+esc(c.number)+'">▶ Tune in now</button><button class="secondary" data-act="editstation" data-id="'+esc(c.number)+'">Edit channel</button></div>'+(v?'<div class="panel"><strong>On now · '+esc(clock(p.start))+'–'+esc(clock(p.end))+'</strong><p>'+esc(title(v))+' · '+esc(fmt(p.offset))+' elapsed</p><button data-act="tune" data-id="'+esc(c.number)+'">▶ Watch from current time</button></div>':'')+'<h2>Programme library · current programme joins in progress</h2>'+cards(channelVideos(c))+'<h2>Creators</h2>'+c.handles.map(h=>'<p><a href="'+creatorLink(h)+'" target="_blank" rel="noopener">'+esc(source(h)?.name||h)+' ↗</a></p>').join('');
   }}
   return heading('TV guide','Personal rolling schedule · tune into the current programme at its scheduled time. Not a live broadcast.')+'<div class="toolbar"><span class="pill">'+esc(date(t))+' · local time</span><button class="secondary" data-act="newstation">+ Custom channel</button></div><div class="guide">'+s.channels.filter(c=>c.category!=='Family').map(c=>{
     const plan=tvPlan(c,t),blocks=tvBlocks(plan,t),byId=new Map(channelVideos(c).map(v=>[v.id,v]));
@@ -112,7 +119,7 @@ async function watchNativeChannel(id,q=[],tv={}){
   const current=()=>epoch===playerEpoch&&$('modal').open;
   const status=t=>{if(current())$('playstatus').textContent=t};
   const showResume=b=>{if(current())$('resumequeue').hidden=!b};
-  const report=()=>{if(!current())return;$('queuedebug').textContent='v1.5 | API: '+apiState+' | Queue: '+ids.length+' | YouTube playlist: '+actualCount+' | Programme: '+(pos+1)+'/'+ids.length+' | Player state: '+lastState+' | Action: '+lastAction+' | Error: '+lastError;};
+  const report=()=>{if(!current())return;$('queuedebug').textContent='v1.6 | API: '+apiState+' | Queue: '+ids.length+' | YouTube playlist: '+actualCount+' | Programme: '+(pos+1)+'/'+ids.length+' | Player state: '+lastState+' | Action: '+lastAction+' | Error: '+lastError;};
   function labels(){
     if(!current())return;const v=byId.get(ids[pos]),n=byId.get(ids[pos+1]);
     $('nowtitle').textContent=title(v);$('nowlink').href=link(v.id);const b=$('nowsave');b.dataset.id=v.id;b.textContent=s.saved.includes(v.id)?'✓ Saved':'Save';
@@ -165,13 +172,13 @@ async function watchNativeChannel(id,q=[],tv={}){
     report();
   }
   nextProgramme=()=>{if(!current())return;const x=snapshot();observe(x.index,x.state);if(pos<ids.length-1)requestNext(pos+1)};
-  modal('<div class="modalhead"><h2 id="nowtitle"></h2><button data-act="close">Close</button></div><div id="playerwrap">'+channelEmbed(batch,initialOffset)+'</div>'+tvRemote(tv.channel)+'<div class="toolbar"><a id="nowlink" target="_blank" rel="noopener">Open on YouTube ↗</a><button id="nowsave" class="secondary" data-act="save">Save</button><button id="nextbutton" data-act="next">Next programme ›</button><button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button><label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label></div><p id="nextprogramme"></p><p id="playstatus">Press play inside YouTube. Channel player v1.5.</p><details open><summary>Playback diagnostic</summary><p id="queuedebug" style="font-size:12px;overflow-wrap:anywhere"></p></details>');
+  modal('<div class="modalhead"><h2 id="nowtitle"></h2><button data-act="close">Close</button></div>'+tvRemote(tv.channel)+'<p id="tuneoffset">'+(initialOffset?'Scheduled tune-in: '+fmt(initialOffset)+' into programme':'Playing from beginning')+'</p><div id="playerwrap">'+channelEmbed(batch,initialOffset)+'</div><div class="toolbar"><a id="nowlink" target="_blank" rel="noopener">Open on YouTube ↗</a><button id="nowsave" class="secondary" data-act="save">Save</button><button id="nextbutton" data-act="next">Next programme ›</button><button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button><label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label></div><p id="nextprogramme"></p><p id="playstatus">Press play inside YouTube. Channel player v1.6.</p><details open><summary>Playback diagnostic</summary><p id="queuedebug" style="font-size:12px;overflow-wrap:anywhere"></p></details>');
   labels();
   restartTVProgramme=()=>{if(!current())return;if(ready&&player){try{player.seekTo(0,true);player.playVideo();return}catch{}}watchNativeChannel(ids[pos],ids.slice(pos+1),{channel:tv.channel,offset:0})};
   try{
     const Y=await loadYT();if(!current())return;
     player=new Y.Player($('playerwrap').querySelector('iframe'),{events:{
-      onReady:()=>{if(!current())return;ready=true;apiState='connected';status(initialOffset?'Tune-in position: '+fmt(initialOffset)+' · press play inside YouTube.':'Channel player v1.5 · press play inside YouTube.');check();progressTimer=setInterval(check,1000)},
+      onReady:()=>{if(!current())return;ready=true;apiState='connected';status(initialOffset?'Tune-in position: '+fmt(initialOffset)+' · press play inside YouTube.':'Channel player v1.6 · press play inside YouTube.');check();progressTimer=setInterval(check,1000)},
       onStateChange:e=>{if(!current())return;
         if(e.data===0){if(played)finish();return}
         const x=snapshot();observe(x.index,e.data);
