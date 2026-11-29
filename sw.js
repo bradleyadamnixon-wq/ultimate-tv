@@ -1,8 +1,8 @@
-const CACHE = 'ultimate-tv-shell-v2.0-full-height-picture';
+const CACHE = 'ultimate-tv-shell-v2.0-research-export';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
-  './data.js', './broadcast-engine.js', './programme-catalogue.js',
+  './data.js', './research-export.js', './broadcast-engine.js', './programme-catalogue.js',
   './broadcast-ui.js', './master-programming.json', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'
 ].map(path => new URL(path, SCOPE).href);
