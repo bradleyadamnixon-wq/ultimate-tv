@@ -1,9 +1,9 @@
-const CACHE = 'ultimate-tv-shell-v2.0-research-export';
+const CACHE = 'ultimate-tv-shell-v2.0-approved-network';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
   './data.js', './research-export.js', './broadcast-engine.js', './programme-catalogue.js',
-  './broadcast-ui.js', './master-programming.json', './manifest.webmanifest',
+  './broadcast-ui.js', './approved-network.js', './programme-register.json', './network-catalogue.json', './master-programming.json', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'
 ].map(path => new URL(path, SCOPE).href);
 const urls = new Set(SHELL);
@@ -29,6 +29,15 @@ self.addEventListener('fetch', event => {
   if (!appNavigation && !urls.has(url.href)) return;
   event.respondWith(caches.open(CACHE).then(async cache => {
     const cached = await cache.match(appNavigation ? SHELL[1] : request);
+    if (url.href === new URL('network-catalogue.json', SCOPE).href) {
+      try {
+        const response = await fetch(request, { cache: 'no-cache' });
+        if (response.ok) {
+          await cache.put(request, response.clone());
+          return response;
+        }
+      } catch {}
+    }
     return cached || fetch(request);
   }));
 });
