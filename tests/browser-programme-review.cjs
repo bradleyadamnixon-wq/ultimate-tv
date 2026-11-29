@@ -30,35 +30,45 @@ const manifest = require('../network-catalogue.json');
           ids.map(videoId => ({ contentDetails: { videoId, videoPublishedAt: publishedAt } })) : [] } });
       }
       return route.fulfill({ json: { items: ids.map((id, index) => ({ id,
-        snippet: { channelId: creator.channelId, publishedAt, title: 'NHL Highlights Fixture ' + index, liveBroadcastContent: 'none' },
+        snippet: { channelId: creator.channelId, publishedAt, title: (automatic ? 'NHL Game Highlights Fixture ' : 'NHL Highlights Watchalong Fixture ') + index, liveBroadcastContent: 'none' },
         status: { privacyStatus: index === 2 ? 'private' : 'public', uploadStatus: 'processed', embeddable: true },
         contentDetails: { duration: 'PT6M', ...(index === 1 ? { regionRestriction: { blocked: ['GB'] } } : {}) }
       })) } });
     });
     await page.goto(process.env.ULTIMATE_TV_TEST_URL || 'http://127.0.0.1:8765/');
     await page.getByRole('button', { name: 'Review programmes' }).click();
-    if (!automatic) await page.getByRole('button', { name: 'Find programmes' }).click();
     await page.getByRole("status").filter({ hasText: "Scan finished." }).waitFor();
     const card = page.locator('#network-review article');
-    await card.getByRole('heading', { name: 'NHL Highlights Fixture 0' }).waitFor();
-    assert.equal(await card.count(), 1);
-    assert.equal(playlistCalls, 75);
-    await card.getByRole('button', { name: 'Approve' }).click();
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).localClearance), undefined);
-    await card.getByRole('checkbox').check();
-    await card.getByRole('combobox').selectOption('nhl-breakfast');
-    await card.getByRole('button', { name: 'Approve' }).click();
-    await page.getByText('Approved for this device.', { exact: false }).waitFor();
+    if (!automatic) {
+      await card.getByRole('heading', { name: 'NHL Highlights Watchalong Fixture 0' }).waitFor();
+      assert.equal(await card.count(), 1);
+      assert.equal(playlistCalls, 75);
+      await card.getByRole('button', { name: 'Approve' }).click();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).localClearance), undefined);
+      await card.getByRole('checkbox').check();
+      await card.getByRole('combobox').selectOption('nhl-breakfast');
+      await card.getByRole('button', { name: 'Approve' }).click();
+      await page.getByText('Approved for this device.', { exact: false }).waitFor();
+    }
     await page.reload();
     await page.getByRole('heading', { name: 'Seven-day guide' }).waitFor();
     const state = await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')));
-    assert.equal(state.localClearance.FIXTURE0001.reviewed, true);
+    if (automatic) {
+      assert.equal(state.localClearance.FIXTURE0001.clearance, 'programme-rule');
+      assert.equal(state.localClearance.FIXTURE0001.reviewed, false);
+    } else {
+      assert.equal(state.localClearance.FIXTURE0001.reviewed, true);
+    }
+    assert.equal(playlistCalls, 75);
+    assert.equal(Object.keys(state.localClearance).length, 1);
     assert.equal(state.approvedSchedule.channels['101'].some(row =>
-      row.id === ids[0] && row.broadcastDate === '2026-11-30'), true);
+      row.id === ids[0] && row.broadcastDate === '2026-11-30' && row.programmeId === 'nhl-breakfast' &&
+      row.start === Date.parse('2026-11-30T06:30:00Z')), true);
     assert.equal(Object.values(state.approvedSchedule.channels).flat().some(row =>
       row.id === ids[0] && row.broadcastDate === '2026-11-29'), false);
     assert.equal(playlistCalls, 75);
     assert.deepEqual(errors, []);
-    console.log('PASS review scan, restrictions, explicit approval, reload and UK Midnight Lock');
+    console.log(automatic ? 'PASS newly discovered upload enters NHL Breakfast without manual approval or rebuild' :
+      'PASS uncertain upload goes to review, eligibility checks and Midnight Lock');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

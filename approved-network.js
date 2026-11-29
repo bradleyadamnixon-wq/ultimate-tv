@@ -3,7 +3,6 @@ const ApprovedNetwork = (() => {
   const time = typeof UTV === 'undefined' ? require('./broadcast-engine.js') : UTV;
   const DAY = 86400000;
   const TRANSITION = 4000;
-  const EPOCH = Date.UTC(2026, 10, 30);
   const key = value => String(value || '').toLowerCase();
   const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
   const text = value => String(value || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -130,6 +129,81 @@ const ApprovedNetwork = (() => {
     return result;
   }
 
+  const cleared = row => row?.reviewed === true || row?.clearance === 'programme-rule';
+
+  function classifyUpload(network, creator, item, checkedAt) {
+    if (item?.snippet?.channelId !== creator.channelId) return null;
+    const [candidate] = candidates(network, { creators: [{ handle: creator.handle, channelId: creator.channelId,
+      videos: [{ ...item.snippet, ...item.contentDetails, ...item.status, id: item.id }] }] });
+    if (!candidate) return null;
+    const rating = item.contentDetails?.contentRating?.ytRating;
+    const row = { ...candidate, checkedAt, foundAt: timestamp(checkedAt),
+      public: item.status?.privacyStatus === 'public' && item.status?.uploadStatus === 'processed' &&
+        item.snippet.liveBroadcastContent === 'none',
+      ageAppropriate: Boolean(item.contentDetails && (!rating || rating === 'ytUnrated')) };
+    if (!eligible({ ...row, reviewed: true, approvedAt: checkedAt }, timestamp(checkedAt) + 1, false)) {
+      return { ...row, disposition: 'excluded' };
+    }
+    const title = text(row.title);
+    const details = text(item.snippet.description);
+    if (/\b(?:watchalong|watch along|fan reaction|classic highlights|throwback|prediction|preview|spoilers?|members only|subscriber only|graphic violence|uncensored|explicit|extended trailer)\b/.test(title) ||
+        /\b(?:contains graphic violence|strong sexual content|members only video|not suitable for children)\b/.test(details) ||
+        row.duration < 180 || item.contentDetails?.dimension === '3d') return row;
+
+    const evidence = new Map();
+    if (row.handle === 'nhl' && row.kind === 'highlight' && row.duration <= 1800 &&
+        row.matches.includes('nhl-breakfast')) evidence.set('nhl-breakfast', 'Official NHL game highlights');
+    if (row.handle === 'thehockeyguy' && row.duration <= 3600 &&
+        /\b(?:nhl game reviews?|review of (?:tonight s|today s|last night s) nhl games?)\b/.test(title)) {
+      evidence.set('nhl-breakfast', 'Registered Hockey Guy game review');
+    }
+
+    for (const id of row.matches) {
+      const def = network.programmes.get(id);
+      if (!def || liveMode(def.mode)) continue;
+      const phrase = titleAliases[id] || text(def.name);
+      const exactBrand = phrase.length >= 9 && phrase.split(' ').length >= 2 && (' ' + title + ' ').includes(' ' + phrase + ' ') &&
+        !/^(?:full|live|daily|weekly|classic|highlights|news|analysis|team|historical|standalone)\b/.test(phrase);
+      const competition = sportsEvidence[id]?.test(title) && row.kind === 'highlight' &&
+        /highlights|round.up|efl|scotland|eredivisie|laliga|kkd/.test(id) && row.duration <= 1800;
+      const fullFormat = ['episode', 'podcast', 'documentary', 'event replay'].includes(row.kind) && row.duration >= 720;
+      const marathon = id === 'tna-marathons' && row.kind === 'marathon' && row.duration >= 10800;
+      if (competition || exactBrand && fullFormat || marathon) {
+        evidence.set(id, competition ? 'Competition and highlights format' : marathon ? 'Classic iMPACT! archive marathon' :
+          'Commissioned title and full-length format');
+      }
+    }
+    // A commissioned block can accept an explicitly classified edition from one of its registered sources.
+    for (const id of ['efl-round-up', 'espn-fc-daily', 'overtime-european-review']) {
+      if (row.matches.includes(id) && row.duration >= 120 && row.duration <= 3600) {
+        evidence.set(id, 'Registered source and explicit block format');
+      }
+    }
+    if (network.blocks.get('the-hundred-tonight')?.sources.map(key).includes(row.handle) &&
+        /\b(?:the hundred|hundred highlights)\b/.test(title) &&
+        /\b(?:highlights|post match interview|match reaction)\b/.test(title) && row.duration <= 1800) {
+      evidence.set('the-hundred-tonight', 'Official tournament match coverage');
+    }
+    const matches = [...evidence.keys()];
+    if (!matches.length) return row;
+
+    // Ambiguous episode numbering remains editorial work. Accept explicit season/episode pairs only.
+    const sequential = matches.filter(id => {
+      const def = network.definitions.get(id);
+      return seriesMode(def.mode) || def.episodeOrder || id === 'jet-lag-main';
+    });
+    let sequence;
+    if (sequential.length) {
+      const numbered = /(?:\bs(\d{1,2})\s*e(\d{1,3})\b|\bseason\s+(\d{1,2})\s+episode\s+(\d{1,3})\b)/i.exec(row.title);
+      if (matches.length !== 1 || !numbered || !(Number(numbered[2] || numbered[4]) > 0)) return row;
+      const season = Number(numbered[1] || numbered[3]);
+      sequence = { run: 'season-' + season, runOrder: season, position: Number(numbered[2] || numbered[4]),
+        verified: true, track: seriesMode(network.definitions.get(matches[0]).mode) ? 'classic' : 'current' };
+    }
+    return { ...row, matches, sequence, clearance: 'programme-rule', ruleEvidence: Object.fromEntries(evidence),
+      approvedAt: checkedAt, marathonApproved: evidence.has('tna-marathons') };
+  }
+
   function opening(network, channel, day) {
     const hours = network.stations[channel];
     return time.at(day, time.min(['Sat', 'Sun'].includes(time.dow(day)) ? hours.weekendOpening : hours.opening));
@@ -142,9 +216,11 @@ const ApprovedNetwork = (() => {
         (v.flags || []).some(flag => ['short', 'suspected-short', 'promotion'].includes(flag))) return false;
     if (proxy) return v.disposition !== 'excluded';
     const checked = timestamp(v.checkedAt);
-    return v.public === true && v.ageAppropriate === true && v.reviewed === true &&
-      Number.isFinite(checked) && checked < cutoff && cutoff - timestamp(v.verifiedAt || v.checkedAt) < 30 * DAY &&
-      timestamp(v.approvedAt) < cutoff;
+    const admittedToday = v.clearance === 'programme-rule' && v.admissionCutoff === cutoff &&
+      checked >= cutoff && time.at(time.civil(checked), 0) === cutoff;
+    return v.public === true && v.ageAppropriate === true && cleared(v) &&
+      Number.isFinite(checked) && cutoff - timestamp(v.verifiedAt || v.checkedAt) < 30 * DAY &&
+      (admittedToday || checked < cutoff && timestamp(v.approvedAt) < cutoff);
   }
 
   function supports(v, def, network) {
@@ -165,7 +241,7 @@ const ApprovedNetwork = (() => {
     return sequence.run;
   }
 
-  function plan(network, catalogue, { firstDay = EPOCH, days = 7, proxy = false, history = [], cursors: initial = {}, visibleFrom = firstDay } = {}) {
+  function plan(network, catalogue, { firstDay = time.civil(Date.now()), days = 7, proxy = false, history = [], cursors: initial = {}, episodeHistory = {}, visibleFrom = firstDay } = {}) {
     const out = Object.fromEntries(network.channels.map(c => [c.number, []]));
     const ledger = [...history];
     const last = new Map();
@@ -194,6 +270,9 @@ const ApprovedNetwork = (() => {
     for (let day = firstDay; day < firstDay + days * DAY; day += DAY) {
       const cutoff = time.at(day, 0), midnight = time.at(day + DAY, 0), weekday = time.dow(day);
       const broadcastDate = dateString(day);
+      for (const [key, previous] of Object.entries(episodeHistory)) {
+        if (previous.broadcastDate < broadcastDate) cursors[key] = Math.max(cursors[key] || 1, previous.next);
+      }
       const allowed = new Set(catalogue.filter(v => eligible(v, cutoff, proxy)));
       const queues = network.channels.map(({ number }) => {
         const open = opening(network, number, day);
@@ -238,6 +317,9 @@ const ApprovedNetwork = (() => {
         });
         if (replay) return rows.sort((a, b) => (last.get(b.identity || b.id) || 0) - (last.get(a.identity || a.id) || 0))[0];
         const available = ranked(rows, start);
+        if (definition.id === 'nhl-breakfast' && !replay) available.sort((a, b) =>
+          Number(a.handle !== 'nhl') - Number(b.handle !== 'nhl') ||
+          Number(!/anaheim|ducks/i.test(a.title || a.identity)) - Number(!/anaheim|ducks/i.test(b.title || b.identity)));
         if (ordered && track === 'classic') available.sort((a, b) =>
           (a.sequence.runOrder ?? Infinity) - (b.sequence.runOrder ?? Infinity) ||
           timestamp(a.sequence.originalAt || a.publishedAt) - timestamp(b.sequence.originalAt || b.publishedAt) ||
@@ -268,13 +350,18 @@ const ApprovedNetwork = (() => {
         if (mode !== 'repeat' && mode !== 'archive_repeat') {
           const track = mode === 'archive' || seriesMode(definition.mode) ? 'classic' : 'current';
           const run = sequenceKey(v, track);
-          if (run) cursors[definition.id + ':' + track + ':' + run] = v.sequence.position + 1;
+          if (run) {
+            const key = definition.id + ':' + track + ':' + run;
+            const next = v.sequence.position + 1;
+            cursors[key] = next;
+            row.progression = { key, next };
+          }
         }
         return true;
       }
 
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
-        [...network.programmes.values()].filter(p => p.channel === number && /archive|dynamic|flexible_time_sensitive/.test(p.mode) && !p.premiere)]));
+        [...network.programmes.values()].filter(p => p.channel === number && /archive|dynamic|^flexible/.test(p.mode) && !p.premiere)]));
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
         const start = q.cursor + (q.previous ? TRANSITION : 0);
@@ -287,6 +374,9 @@ const ApprovedNetwork = (() => {
           const archive = /archive/.test(def.mode);
           const aired = v => Math.max(last.get(v.id) || 0, last.get(v.identity || v.id) || 0);
           const v = pick(q, def, start, end, { archive, marathon, filter: item => {
+            const promised = q.entries.some(reservation => reservation.kind !== 'repeat' &&
+              (item.matches.includes(reservation.id) || reservation.members.some(member => item.matches.includes(member.id))));
+            if (promised) return false;
             const previous = aired(item);
             return !previous || start - previous >= 7 * DAY ||
               (archive && !marathon && !seriesMode(def.mode) && !item.sequence && previous < cutoff);
@@ -338,8 +428,10 @@ const ApprovedNetwork = (() => {
         const nominalEnd = e.targetEnd ? time.at(day, time.min(e.targetEnd === '00:00' ? '24:00' : e.targetEnd)) :
           q.entries.length ? time.at(day, time.min(q.entries[0].targetTime)) : midnight;
         const endLimit = replay || e.conditional ? Math.min(q.nextOpening, Math.max(start, nominalEnd)) : q.nextOpening;
+        const seasonMatch = (matchIndex.get(e.id) || []).some(v => allowed.has(v) &&
+          v.clearance === 'programme-rule' && timestamp(v.publishedAt) >= time.at(day - DAY, 0));
         const activated = !(definition.activeWhen || definition.activation || optionalMode(definition.mode)) ||
-          proxy || network.register.activeOccurrences?.some(x => x.id === e.id && x.broadcastDate === broadcastDate);
+          proxy || seasonMatch || network.register.activeOccurrences?.some(x => x.id === e.id && x.broadcastDate === broadcastDate);
         let aired = false;
         if (activated && memberTargets.length) {
           for (const member of memberTargets) {
@@ -360,14 +452,20 @@ const ApprovedNetwork = (() => {
           if (aired && block && !replay) {
             const limit = Math.min(nominalEnd, midnight);
             while (q.cursor < limit) {
-              const extra = pick(q, definition, q.cursor + TRANSITION, limit);
-              if (!extra || (last.get(extra.identity || extra.id) || 0) >= cutoff ||
+              const extra = pick(q, definition, q.cursor + TRANSITION, limit, {
+                filter: item => Math.max(last.get(item.id) || 0, last.get(item.identity || item.id) || 0) < cutoff
+              });
+              if (!extra ||
                   !air(q, extra, definition, q.cursor, 'programme', limit)) break;
             }
           }
         }
         if (!aired && keep) unavailable.push({ channel: q.number, broadcastDate, id: e.id, target,
-          reason: activated ? 'No verified eligible match, incomplete sequence or insufficient window.' : 'Conditional event has no approved activation.' });
+          reason: !activated ? 'Seasonal or special event has no matching recent eligible edition.' :
+            !matchIndex.get(e.id)?.length ? 'No catalogue video matched this programme.' :
+            !matchIndex.get(e.id).some(v => allowed.has(v)) ? 'Matching videos did not pass eligibility or Midnight Lock.' :
+            replay ? 'No recent edition to repeat in this window.' :
+            'No matching edition fits the window, repeat policy or required episode order.' });
       }
     }
     if (visibleFrom === firstDay) {
@@ -381,6 +479,6 @@ const ApprovedNetwork = (() => {
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 
-  return { compile, candidates, duration, eligible, plan, opening, EPOCH, DAY };
+  return { compile, candidates, classifyUpload, cleared, duration, eligible, plan, opening, DAY };
 })();
 if (typeof module !== 'undefined') module.exports = ApprovedNetwork;

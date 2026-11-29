@@ -13,10 +13,28 @@ if (research.creators.length !== 75 || preliminary.registerVersion !== '0.18' &&
   throw Error('Unexpected research or simulation source.');
 }
 const videos = engine.candidates(network, research);
-const { channels, ledger, unavailable, deferred } = engine.plan(network, videos, { proxy: true });
-const production = engine.plan(network, videos);
+const firstDay = Date.UTC(2026, 10, 30);
+const { channels, ledger, unavailable, deferred } = engine.plan(network, videos, { firstDay, proxy: true });
+const production = engine.plan(network, videos, { firstDay });
 const file = name => path.join(output, name);
 fs.mkdirSync(output, { recursive: true });
+// Seed IDs are hints for first-run metadata verification, never release approvals.
+const bootstrapVideoIds = {};
+for (const creator of research.creators) {
+  const handle = creator.handle.toLowerCase();
+  const pool = videos.filter(v => v.handle === handle && v.disposition !== 'excluded' && v.matches.length);
+  pool.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || a.id.localeCompare(b.id));
+  const selected = new Set();
+  for (const programme of new Set(pool.flatMap(v => v.matches))) {
+    for (const row of pool.filter(v => v.matches.includes(programme)).slice(0, 4)) selected.add(row.id);
+  }
+  for (const row of pool) {
+    if (selected.size >= 16) break;
+    selected.add(row.id);
+  }
+  if (selected.size) bootstrapVideoIds[handle] = [...selected].slice(0, 32);
+}
+
 const uploadsPlaylists = Object.fromEntries(research.creators
   .filter(row => row.uploadsPlaylistId).map(row => [row.handle.toLowerCase(), row.uploadsPlaylistId]));
 const researchThrough = Object.fromEntries(research.creators.flatMap(row => {
@@ -78,8 +96,8 @@ const validation = { rawVideos: research.creators.flatMap(c => c.videos).length,
   preliminaryGapWindows: preliminary.gapWindows.length, preliminaryArchiveCandidates: preliminary.archiveCandidates.length,
   broadcasts: ledger.length };
 fs.writeFileSync(file('network-catalogue.json'), JSON.stringify({
-  schema: 'ultimate-tv-network-catalogue-v1', sourceCompletedAt: research.completedAt, epoch: '2026-11-30',
-  uploadsPlaylists, researchThrough, videos: []
+  schema: 'ultimate-tv-network-catalogue-v1', sourceCompletedAt: research.completedAt,
+  uploadsPlaylists, researchThrough, bootstrapVideoIds, videos: []
 }) + '\n');
 fs.writeFileSync(file('classified-catalogue.json'), JSON.stringify(videos, null, 2) + '\n');
 fs.writeFileSync(file('simulation.json'), JSON.stringify({

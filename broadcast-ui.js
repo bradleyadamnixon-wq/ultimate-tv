@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-3';
+  const SCHEDULE_REVISION = 'approved-network-v018-5';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -51,11 +51,13 @@ const Broadcast = (() => {
     const version = SCHEDULE_REVISION + ':' + (networkData.release || networkData.sourceCompletedAt) + ':' + (state.reviewRevision || 0);
     if (!rebuild && saved?.day === today && saved.version === version) return saved;
     const visibleFrom = today - DAY;
-    const firstDay = Math.min(visibleFrom, ApprovedNetwork.EPOCH);
     const cleared = [...networkData.videos, ...Object.values(state.localClearance || {}).filter(v => !byVideo.has(v.id))]
-      .filter(v => v.reviewed === true);
-    const startDay = cleared.length ? firstDay : visibleFrom;
-    const plan = ApprovedNetwork.plan(network, cleared, { firstDay: startDay, visibleFrom,
+      .filter(ApprovedNetwork.cleared);
+    const startDay = cleared.reduce((earliest, row) => {
+      const approved = Date.parse(row.approvedAt);
+      return Number.isFinite(approved) ? Math.min(earliest, UTV.civil(approved)) : earliest;
+    }, visibleFrom);
+    const plan = ApprovedNetwork.plan(network, cleared, { firstDay: startDay, visibleFrom, episodeHistory: state.episodeHistory,
       days: Math.round((today + 7 * DAY - startDay) / DAY) });
     const history = new Map((state.approvedHistory || []).map(row => [row.channel + ':' + row.start, row]));
     for (const row of [...(saved?.ledger || []), ...plan.ledger]) {
@@ -143,7 +145,7 @@ const Broadcast = (() => {
     const now = Date.now();
     const p = current(number, now);
     const row = p?.id && entry(p.id);
-    const available = row?.reviewed === true;
+    const available = ApprovedNetwork.cleared(row);
     joined = true;
     const controls = `<div class="tvremote">${channelLogo(number)}<label>Channel <select data-field="tuner">${guideChannels(number)}</select></label>
       ${button('adjacent', '‹ CH −', '-1')} ${button('adjacent', 'CH + ›', '1')}
@@ -199,7 +201,7 @@ const Broadcast = (() => {
         title.textContent = item.title;
         title.title = item.title;
       }
-      const eligible = Boolean(next?.id && entry(next.id)?.reviewed);
+      const eligible = Boolean(next?.id && ApprovedNetwork.cleared(entry(next.id)));
       if (JSON.stringify([next?.id, next?.start, next?.kind, eligible]) !== key) tune(number);
 
     }, 1000);
@@ -223,9 +225,14 @@ const Broadcast = (() => {
         <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at ' + time.format(on.end) + ' UK time' : upcoming?.title || 'Intermission')}</p>
         ${button('tune', 'Tune in', n)}</article>`;
     });
-    const hasProgrammes = Object.values(p.channels).some(rows => rows.some(row => row.id && row.end > now));
+    const hasProgrammes = programmesToday(p, now);
+    const gaps = p.unavailable.filter(row => row.channel === channel && row.target >= start && row.target < end);
+    const diagnostics = gaps.length ? `<details class="panel"><summary>Unfilled programme slots (${gaps.length})</summary>
+      <ul>${gaps.map(row => `<li>${time.format(row.target)} · ${e(network.definitions.get(row.id)?.name || row.id)}
+      — ${e(row.reason || 'No eligible edition available for this block.')}</li>`).join('')}</ul></details>` : '';
     const setup = !hasProgrammes ? `<section class="panel"><h2>Fill your TV Guide</h2>
-      <p>Scan your registered creators, then review videos to add them to this guide.</p>
+      <p role="status">${e(reviewMessage || (app.connected() ?
+        'Checking eligible uploads for today’s UK schedule.' : 'Connect your YouTube Data API key in Settings to build today’s schedule.'))}</p>
       <div class="toolbar">${button('openReview', 'Review programmes')}</div></section>` : '';
     const rows = p.channels[channel].filter(row => row.kind !== 'ident' && row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
@@ -239,7 +246,12 @@ const Broadcast = (() => {
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
       <span>UK time</span></div>
-      <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>`;
+      <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>${diagnostics}`;
+  }
+
+  function programmesToday(plan, t) {
+    const today = new Date(UTV.civil(t)).toISOString().slice(0, 10);
+    return Object.values(plan.channels).some(rows => rows.some(row => row.id && row.broadcastDate === today));
   }
 
   function tick() {
@@ -250,6 +262,13 @@ const Broadcast = (() => {
     const previousCount = history.size;
     for (const row of plan.ledger) {
       if (row.end <= t && row.end >= t - 30 * DAY) history.set(row.channel + ':' + row.start, row);
+      if (row.end <= t && row.progression) {
+        const { key, next } = row.progression;
+        const progress = state.episodeHistory ||= {};
+        if (!progress[key] || next > progress[key].next) {
+          progress[key] = { broadcastDate: row.broadcastDate, next };
+        }
+      }
     }
     if (history.size !== previousCount) {
       state.approvedHistory = [...history.values()];
@@ -264,10 +283,11 @@ const Broadcast = (() => {
         .map(r => 'Now starting on ' + byNumber(r.n).channel.name + ' · ' + r.title).join(' / ');
       if (text) app.notice(text);
     }
-    if (t - lastNow >= 60000 && !document.hidden) {
+    if (t - lastNow >= 15000 && !document.hidden) {
       lastNow = t;
       if (app.page() === 'TV Guide' && !joined) app.render();
-      if (app.connected() && app.autoDiscover()) scanReview(true);
+      const bootstrap = !programmesToday(plan, t);
+      if (app.connected() && (bootstrap || app.autoDiscover())) scanReview(true, bootstrap);
     }
     if (!document.getElementById('broadcast-player')) joined = false;
   }
@@ -293,7 +313,8 @@ const Broadcast = (() => {
     const queue = Object.values(state.approvedIntake || {}).filter(row => reviewable(row) &&
       !state.skippedIntake?.[row.id] && !state.localClearance?.[row.id] && !byVideo.has(row.id) && suggestions(row).length);
     return `<section class="panel" id="network-review"><h2>Programme Review</h2>
-      <p>Review suggested matches against the programme register. Approvals apply to this browser from the next UK broadcast day.</p>
+      <p>Strong matches qualify automatically. Review uncertain matches here. The catalogue is stored in this browser.</p>
+      <p>${Object.values(state.localClearance || {}).filter(row => row.clearance === 'programme-rule').length} matched automatically · ${queue.length} to review</p>
       ${app.connected() ? `<button data-broadcast="scanReview" ${refreshing ? 'disabled' : ''}>Find programmes</button>` :
         '<p>Save your YouTube API key below to find programmes.</p>'}
       <p role="status">${e(reviewMessage || queue.length + ' candidates to review')}</p>
@@ -330,14 +351,19 @@ const Broadcast = (() => {
     refreshReview();
   }
 
-  async function scanReview(automatic = false) {
+  async function scanReview(automatic = false, bootstrap = !programmesToday(schedule(), Date.now())) {
     if (refreshing || !app.connected()) return;
     const now = Date.now();
     const day = UTV.civil(now);
-    if (automatic && (state.reviewScan?.completedDay === day || now - lastDiscovery < 15 * 60000)) return;
+    const cutoff = UTV.at(day, 0);
+    const refreshDay = now < UTV.at(day, 4 * 60) ? day - DAY : day;
+    const slot = bootstrap ? 'bootstrapScan' : 'reviewScan';
+    const cycle = bootstrap ? day : refreshDay;
+    const previous = state[slot];
+    if (automatic && (previous?.completedDay === cycle || now - lastDiscovery < 15 * 60000)) return;
     lastDiscovery = now;
-    const resume = automatic && state.reviewScan?.day === day ? state.reviewScan : { day, index: 0, failed: 0 };
-    state.reviewScan = resume;
+    const resume = automatic && previous?.day === cycle ? previous : { day: cycle, index: 0, failed: 0 };
+    state[slot] = resume;
     refreshing = true;
     const sources = [...network.creators.entries()];
     try {
@@ -347,23 +373,29 @@ const Broadcast = (() => {
         if (status) status.textContent = reviewMessage;
         const scanButton = document.querySelector('[data-broadcast="scanReview"]');
         if (scanButton) scanButton.disabled = true;
-        resume.failed += await collectCandidates(sources.slice(index, index + 3), Date.now());
+        resume.failed += await collectCandidates(sources.slice(index, index + 3), Date.now(), { cutoff, bootstrap });
         resume.index = index + 3;
         persist();
       }
-      resume.completedDay = day;
+      resume.completedDay = cycle;
+      if (bootstrap && refreshDay === day) state.reviewScan = { day, completedDay: day };
+      const plan = schedule(true);
+      const stationCount = Object.values(plan.channels).filter(rows => rows.some(row =>
+        row.id && row.broadcastDate === new Date(day).toISOString().slice(0, 10))).length;
+      const skipped = resume.failed ? ` ${resume.failed} creator playlists could not be checked.` : '';
+      reviewMessage = `Scan finished. ${stationCount} of 7 stations have programmes today.${skipped}`;
       persist();
-      reviewMessage = resume.failed ? `Scan finished. ${resume.failed} creator playlists could not be checked.` : 'Scan finished.';
     } catch (err) {
       reviewMessage = err.reason === 'quotaExceeded' ? 'YouTube API quota reached. Try again after it resets.' :
         'The scan stopped because YouTube could not complete a request. Check the API connection and try again.';
     } finally {
       refreshing = false;
       refreshReview();
+      if (app.page() === 'TV Guide' && !joined) app.render();
     }
   }
 
-  async function collectCandidates(sources, t) {
+  async function collectCandidates(sources, t, { cutoff, bootstrap }) {
     const ids = new Map();
     let failed = 0;
     for (const [handle, creator] of sources) {
@@ -371,21 +403,47 @@ const Broadcast = (() => {
       if (!playlistId) { failed++; continue; }
       let response;
       try {
-        response = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: 12 });
+        response = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: bootstrap ? 50 : 12 });
       } catch (error) {
         if (error.status !== 404) throw error;
         failed++;
         continue;
       }
-      for (const item of response.items || []) {
+      // Check the newest uploads daily and backfill one older page per batch.
+      const backfill = state.archiveDiscovery || {};
+      const pageToken = Object.hasOwn(backfill, handle) ? backfill[handle] : response.nextPageToken;
+      let older = [];
+      if (handle === sources[Math.floor(UTV.civil(t) / DAY) % sources.length][0] && pageToken) {
+        try {
+          const page = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: 12, pageToken });
+          older = page.items || [];
+          backfill[handle] = page.nextPageToken || null;
+        } catch (err) {
+          if (err.status !== 400) throw err;
+          delete backfill[handle];
+        }
+      }
+      state.archiveDiscovery = backfill;
+      if (bootstrap) {
+        for (const id of networkData.bootstrapVideoIds?.[handle] || []) {
+          if (UTV.valid(id) && !byVideo.has(id)) ids.set(id, creator);
+        }
+      }
+      for (const item of [...(response.items || []), ...older]) {
         const id = item.contentDetails?.videoId;
         const approved = state.localClearance?.[id];
         if (UTV.valid(id) && !byVideo.has(id) &&
-            (!reviewable(state.approvedIntake?.[id]) || approved && t - Date.parse(approved.verifiedAt || approved.checkedAt) > 21 * DAY)) {
+            (bootstrap || !reviewable(state.approvedIntake?.[id]) || approved && t - Date.parse(approved.verifiedAt || approved.checkedAt) > 21 * DAY)) {
           ids.set(id, creator);
         }
       }
     }
+    // Recheck older editions by ID even when they have fallen off recent uploads playlists.
+    const handles = new Set(sources.map(([handle]) => handle));
+    const due = Object.values(state.localClearance || {}).filter(row => handles.has(row.handle) &&
+      t - Date.parse(row.verifiedAt || row.checkedAt) >= 21 * DAY)
+      .sort((a, b) => Date.parse(a.verifiedAt || a.checkedAt) - Date.parse(b.verifiedAt || b.checkedAt));
+    for (const row of due.slice(0, 50)) ids.set(row.id, network.creators.get(row.handle));
     const entries = [...ids.keys()];
     const intake = state.approvedIntake || {};
     for (let i = 0; i < entries.length; i += 50) {
@@ -395,30 +453,40 @@ const Broadcast = (() => {
         const item = (response.items || []).find(video => video.id === id);
         const creator = ids.get(id);
         const approved = state.localClearance?.[id];
-        const [candidate] = item?.snippet?.channelId === creator.channelId ?
-          ApprovedNetwork.candidates(network, { creators: [{ handle: creator.handle, channelId: creator.channelId,
-            videos: [{ ...item.snippet, ...item.contentDetails, ...item.status, id }] }] }) : [];
-        const checkedAt = new Date().toISOString();
-        const row = candidate && { ...candidate, foundAt: t, checkedAt,
-          public: item.status?.privacyStatus === 'public' && item.status.uploadStatus === 'processed' &&
-            item.snippet.liveBroadcastContent === 'none',
-          ageAppropriate: Boolean(item.contentDetails && item.contentDetails.contentRating?.ytRating !== 'ytAgeRestricted') };
+        const row = ApprovedNetwork.classifyUpload(network, creator, item, new Date().toISOString());
         if (row) intake[id] = row;
-        if (approved) {
-          if (row && reviewable(row)) Object.assign(approved, {
-            duration: row.duration, embeddable: row.embeddable, verifiedAt: checkedAt
-          });
-          else delete state.localClearance[id];
-          state.reviewRevision = (state.reviewRevision || 0) + 1;
+        if (approved && row && reviewable(row) && approved.reviewed) {
+          Object.assign(approved, { duration: row.duration, embeddable: row.embeddable, verifiedAt: row.checkedAt });
+        } else if (ApprovedNetwork.cleared(row)) {
+          const previous = approved || row;
+          const { title, ...edition } = row;
+          (state.localClearance ||= {})[id] = { ...edition, checkedAt: previous.checkedAt,
+            approvedAt: previous.approvedAt, verifiedAt: row.checkedAt,
+            admissionCutoff: previous.admissionCutoff ?? cutoff };
+        } else if (approved) {
+          delete state.localClearance[id];
         }
+        if (approved || ApprovedNetwork.cleared(row)) state.reviewRevision = (state.reviewRevision || 0) + 1;
+
       }
     }
+    // Retain a bounded catalogue within the browser's shared local storage budget.
+    const automatic = Object.values(state.localClearance || {}).filter(row => row.clearance === 'programme-rule');
+    automatic.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+    for (const row of automatic.slice(1500)) delete state.localClearance[row.id];
     state.approvedIntake = Object.fromEntries(Object.entries(intake).filter(([, v]) => t - v.foundAt < 29 * DAY)
       .sort((a, b) => Number(reviewable(b[1]) && !!suggestions(b[1]).length) -
         Number(reviewable(a[1]) && !!suggestions(a[1]).length) || b[1].foundAt - a[1].foundAt).slice(0, 500));
     state.skippedIntake = Object.fromEntries(Object.entries(state.skippedIntake || {}).filter(([, skipped]) => t - skipped < 29 * DAY));
     persist();
     return failed;
+  }
+
+  function connectionChanged() {
+    if (!master || !app.connected()) return;
+    lastNow = 0;
+    lastDiscovery = 0;
+    tick();
   }
 
   function exportIntake() {
@@ -461,5 +529,5 @@ const Broadcast = (() => {
     return '<h2>Reviewed broadcast programmes</h2><ul class="broadcast-guide">' +
       rows.map(row => '<li>' + button('ondemand', row.title, row.id) + '</li>').join('') + '</ul>';
   }
-  return { init, render, library, reviewPanel };
+  return { init, render, library, reviewPanel, connectionChanged };
 })();
