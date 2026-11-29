@@ -115,23 +115,30 @@ const { chromium } = require('playwright');
     await subscriptions.locator('.station-ticker').getByText('Now · 102', { exact: true }).waitFor();
     assert.match(await subscriptions.locator('.station-ticker').innerText(), /Fictional Dutch round-up/);
 
-    for (const [width, height] of [[1280, 591], [844, 390], [390, 844]]) {
+    for (const [width, height] of [[1280, 591], [1224, 591], [844, 390], [1280, 720], [390, 844]]) {
       await subscriptions.setViewportSize({ width, height });
       const geometry = await subscriptions.evaluate(() => {
         const picture = document.querySelector('#broadcast-player iframe').getBoundingClientRect();
         const logo = document.querySelector('.player-station-brand .channel-logo').getBoundingClientRect();
+        const strip = document.querySelector('.player-station-brand').getBoundingClientRect();
         return {
+          strip: { left: strip.left, right: strip.right, bottom: strip.bottom },
           picture: { top: picture.top, right: picture.right, bottom: picture.bottom, height: picture.height },
           logo: { top: logo.top, right: logo.right, bottom: logo.bottom },
           width: innerWidth, height: innerHeight
         };
       });
       assert.ok(geometry.picture.height >= 200);
-      if (width > height) assert.ok(geometry.picture.height >= height - 31, JSON.stringify(geometry));
       assert.ok(geometry.picture.top >= 0 && geometry.picture.right <= geometry.width + 1);
-      assert.ok(geometry.logo.top >= geometry.picture.bottom - 1);
       assert.ok(geometry.logo.bottom <= geometry.height + 1, JSON.stringify(geometry));
-      assert.ok(Math.abs(geometry.logo.right - geometry.picture.right) < 2);
+      if (width / height >= 2) {
+        assert.ok(geometry.picture.height >= geometry.height - 1, JSON.stringify(geometry));
+        assert.ok(geometry.strip.left >= geometry.picture.right - 1);
+        assert.ok(geometry.strip.right <= geometry.width + 1);
+      } else {
+        assert.ok(geometry.logo.top >= geometry.picture.bottom - 1);
+        assert.ok(Math.abs(geometry.logo.right - geometry.picture.right) < 2);
+      }
     }
 
     const afterIdent = signOn + 16 * 60000 + 6000;

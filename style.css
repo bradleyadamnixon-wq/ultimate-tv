@@ -315,3 +315,48 @@
   margin-top: .08rem;
   font-size: .75rem;
 }
+
+/* Extra-wide displays can fit the station information beside the full-height picture. */
+@media (min-aspect-ratio: 2/1) and (min-width: 760px) {
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) #broadcast-player #playerwrap {
+    flex-direction: row;
+    background: #000;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) #broadcast-player #playerwrap > * {
+    --rail-width: clamp(88px, calc((100cqw - 177.7778cqh) * .65), 200px);
+    --picture-width: min(calc(100cqw - var(--rail-width)), 177.7778cqh);
+    --picture-height: calc(var(--picture-width) * 9 / 16);
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .player-station-brand {
+    width: var(--rail-width);
+    height: 100%;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: .55rem;
+    padding: .45rem;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .station-ticker {
+    flex: none;
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .2rem;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .station-ticker-window {
+    flex: none;
+    width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .station-ticker-window > span {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .player-station-brand .channel-logo {
+    width: 100%;
+    margin: 0;
+  }
+}
