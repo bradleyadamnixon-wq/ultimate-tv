@@ -16,6 +16,12 @@ The seven-station guide now reads the v0.18 register. The legacy storage keys an
 | `tools/network-simulation.cjs`, `tools/publish-network-catalogue.cjs` | Research simulation and review-to-release workflow |
 | `tests`, `NETWORK-SIMULATION.md` | Regression tests and seven-day results |
 
+## Weekly targets and block reruns
+
+The supplied weekly graphics and guide cover 30 November to 6 December 2026. All seven channels and 224 independent reservation IDs and target times agree with the programme register. The guide's simulated actual times and candidate runtimes are illustrative. The existing register supplies the weekly targets and the live catalogue determines the available editions.
+
+A completed reservation records the lineup that actually aired. Its scheduled repeat can replay the full lineup in order. When gap filling runs short of fresh programming, it can also replay completed blocks and consecutive archive editions for the same station. A fallback block rerun waits at least two hours after the original and each edition reruns at most once per broadcast day. The full lineup must fit around the next protected slot. Each video is checked again for eligibility and simultaneous broadcasts. Sports 1 and 2 automatic reruns use recent material or archive programming. Reruns keep the normal ident transitions and do not advance episode counters.
+
 ## First-run bootstrap
 
 The browser previously relied on an empty production catalogue and checked eligibility against a clock anchored by a simulation date. The published manifest contained zero cleared editions. The browser also treated the time metadata was checked as part of Midnight Lock, which prevented a verified Saturday upload discovered on Sunday from entering Sunday’s schedule.

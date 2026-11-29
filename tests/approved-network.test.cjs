@@ -45,7 +45,7 @@ const second = make(2, { matches: ['second'], duration: 10800 });
 const episode = (number, suffix) => make(suffix, { duration: 3600, matches: ['classic'],
   sequence: { run: 'one', track: 'classic', position: number, verified: true } });
 const result = engine.plan(network, [first, second, episode(1, 3), episode(2, 4)], { firstDay: EPOCH, days: 3 });
-const plays = result.channels['101'].filter(row => row.id);
+const plays = result.channels['101'].filter(row => row.id && row.kind !== 'block_rerun');
 assert.deepEqual(plays.map(row => row.id.slice(-1)), ['1','2','1','3','4']);
 assert.equal(plays[1].start, EPOCH + 22 * 3600000 + 4000);
 assert.equal(plays[1].end, EPOCH + DAY + 3600000 + 4000);
@@ -117,7 +117,7 @@ assert.equal(engine.plan(compiled, [], { firstDay: EPOCH, days: 1 }).unavailable
   row.id === 'the-hundred-tonight' && row.reason.includes('Seasonal')), true);
 const resumed = engine.plan(network, [episode(2, 4)], { firstDay: EPOCH + DAY, days: 2,
   episodeHistory: { 'classic:classic:one': { next: 2, broadcastDate: '2026-11-30' } } });
-assert.deepEqual(resumed.channels['101'].filter(row => row.id).map(row => row.id), ['FIXTURE0004']);
+assert.deepEqual(resumed.channels['101'].filter(row => row.id && row.kind !== 'block_rerun').map(row => row.id), ['FIXTURE0004']);
 console.log('PASS programme-rule qualification, automatic NHL and seasonal selection, metadata restrictions and saved episode progression');
 
 const sunday = Date.UTC(2026, 10, 29);
@@ -147,3 +147,25 @@ assert.ok(withSpare.ledger.some(row => row.id === spareEdition.id && row.program
 const withoutSpare = engine.plan(protectedSchedule, [reservedEdition], { firstDay: EPOCH, days: 1 });
 assert.equal(withoutSpare.ledger[0].programmeId, 'reserved');
 console.log('PASS gap filling uses surplus editions and protects the sole flagship edition');
+
+const scheduledBlock = { id: 'feature-block', name: 'Feature Block', channel: '201', sources: [handle] };
+const rerunNetwork = { ...network, programmes: new Map(), blocks: new Map([[scheduledBlock.id, scheduledBlock]]),
+  definitions: new Map([[scheduledBlock.id, scheduledBlock]]),
+  parents: new Map([['201:Mon', [edition(scheduledBlock.id, '10:00', { kind: 'block', targetEnd: '11:00' }),
+    edition(scheduledBlock.id, '14:00', { kind: 'repeat', targetEnd: '15:00' })]]]) };
+const editions = [make(6, { matches: [scheduledBlock.id], duration: 600 }),
+  make(7, { matches: [scheduledBlock.id], duration: 900 })];
+const repeated = engine.plan(rerunNetwork, editions, { firstDay: EPOCH, days: 1 }).ledger;
+assert.deepEqual(repeated.filter(row => row.kind === 'block_rerun').map(row => row.id), editions.map(row => row.id));
+assert.equal(repeated[2].start, EPOCH + 14 * 3600000);
+assert.equal(repeated[3].start - repeated[2].end, 4000);
+assert.ok(repeated.filter(row => row.kind === 'block_rerun').every(row => row.catchup && !row.progression));
+const tight = { ...rerunNetwork, parents: new Map([['201:Mon', [
+  edition(scheduledBlock.id, '10:00', { kind: 'block', targetEnd: '11:00' }),
+  edition(scheduledBlock.id, '14:00', { kind: 'repeat', targetEnd: '14:15' })
+]]]) };
+const tightPlan = engine.plan(tight, editions, { firstDay: EPOCH, days: 1 });
+assert.equal(tightPlan.ledger.some(row => row.kind === 'block_rerun' && row.start === EPOCH + 14 * 3600000), false);
+assert.ok(tightPlan.unavailable.some(row => row.id === scheduledBlock.id));
+assert.ok(tightPlan.ledger.some(row => row.kind === 'block_rerun' && row.start > EPOCH + 14 * 3600000));
+console.log('PASS block reruns preserve lineup, idents, scheduling windows and progression');

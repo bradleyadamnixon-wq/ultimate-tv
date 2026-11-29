@@ -251,6 +251,8 @@ const ApprovedNetwork = (() => {
     const deferred = [];
     const unavailable = [];
     const matchIndex = new Map();
+    const byId = new Map(catalogue.map(video => [video.id, video]));
+    const airedBlocks = new Map(network.channels.map(channel => [channel.number, []]));
     for (const video of catalogue) for (const id of video.matches || []) {
       if (!matchIndex.has(id)) matchIndex.set(id, []);
       matchIndex.get(id).push(video);
@@ -332,7 +334,7 @@ const ApprovedNetwork = (() => {
 
       function datedBlock(def) { return network.blocks.has(def.id) || /dynamic|daily|next_day/.test(def.mode || ''); }
 
-      function air(q, v, definition, target, mode, endLimit) {
+      function air(q, v, definition, target, mode, endLimit, blockRerun) {
         let start = Math.max(q.cursor, target);
         const hasTransition = q.previous && q.previous.end === start;
         if (hasTransition) start += TRANSITION;
@@ -343,12 +345,13 @@ const ApprovedNetwork = (() => {
         const row = { id: v.id, identity: v.identity || v.id,
           title: definition.name, description: v.publicDescription || '',
           programmeId: definition.id, target, start, end, channel: q.number, broadcastDate,
-          kind: mode, catchup: mode === 'repeat', delaySeconds: Math.round((start - target) / 1000) };
+          kind: mode, catchup: mode === 'repeat' || mode === 'block_rerun', delaySeconds: Math.round((start - target) / 1000) };
+        if (blockRerun) Object.assign(row, blockRerun);
         add(q, row);
         record(row);
         q.cursor = end;
         q.previous = row;
-        if (mode !== 'repeat' && mode !== 'archive_repeat') {
+        if (mode !== 'repeat' && mode !== 'archive_repeat' && mode !== 'block_rerun') {
           const track = mode === 'archive' || seriesMode(definition.mode) ? 'classic' : 'current';
           const run = sequenceKey(v, track);
           if (run) {
@@ -359,6 +362,37 @@ const ApprovedNetwork = (() => {
           }
         }
         return true;
+      }
+
+      function blockReplay(q, end, reservationId) {
+        const explicit = Boolean(reservationId);
+        const selected = airedBlocks.get(q.number).flatMap(block => {
+          if (explicit && block.id !== reservationId || q.cursor - block.end >= 7 * DAY ||
+              block.rerunDay === broadcastDate) return [];
+          if (!explicit && q.entries.some(row => row.kind === 'repeat' && row.id === block.id)) return [];
+          const ready = Math.max(q.cursor, explicit ? 0 : block.holdUntil || 0, block.end + (explicit ? 0 : 2 * 3600000));
+          let next = ready + (q.previous && ready === q.cursor ? TRANSITION : 0);
+          for (const row of block.rows) {
+            const video = byId.get(row.id);
+            if (!allowed.has(video) || !supports(video, network.definitions.get(row.programmeId), network)) return [];
+            if (!explicit && ['101', '102'].includes(q.number) && !['archive', 'archive_repeat'].includes(row.kind) &&
+                timestamp(video.publishedAt) < time.at(day - DAY, 0)) return [];
+            const finish = next + video.duration * 1000;
+            if (next >= midnight || finish > end || conflict(video, next, finish)) return [];
+            next = finish + TRANSITION;
+          }
+          return [{ block, ready }];
+        }).sort((a, b) => a.ready - b.ready || b.block.end - a.block.end || a.block.id.localeCompare(b.block.id))[0];
+        return selected;
+      }
+
+      function airReplay(q, replay, end) {
+        const { block } = replay;
+        const metadata = { blockTitle: block.name, rerunOf: block.key };
+        for (const row of block.rows) {
+          air(q, byId.get(row.id), network.definitions.get(row.programmeId), q.cursor, 'block_rerun', end, metadata);
+        }
+        block.rerunDay = broadcastDate;
       }
 
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
@@ -419,8 +453,26 @@ const ApprovedNetwork = (() => {
         }).sort((a, b) => a.priority - b.priority || a.previous - b.previous ||
           a.def.id.localeCompare(b.def.id) || a.v.id.localeCompare(b.v.id));
         const next = selections[0];
+        const rerun = (!next || next.mode === 'archive_repeat') && blockReplay(q, end);
+        if (rerun && rerun.ready === q.cursor) {
+          airReplay(q, rerun, end);
+          return;
+        }
         // Fill one item at a time to arbitrate overlap with the other stations.
-        if (!next || !air(q, next.v, next.def, q.cursor, next.mode, end)) gap(q, nextRepeatAt);
+        if (!next || !air(q, next.v, next.def, q.cursor, next.mode, end)) {
+          gap(q, rerun ? Math.min(nextRepeatAt, rerun.ready) : nextRepeatAt);
+        } else if (next.mode === 'archive') {
+          const row = ledger.at(-1);
+          const editions = airedBlocks.get(q.number);
+          const prior = editions.at(-1);
+          if (prior?.archive && prior.id === next.def.id && prior.end + TRANSITION === row.start) {
+            prior.rows.push(row);
+            prior.end = row.end;
+          } else {
+            editions.push({ id: next.def.id, name: next.def.name, key: q.number + ':' + row.start,
+              end: row.end, rows: [row], archive: true });
+          }
+        }
       };
 
       while (queues.length) {
@@ -462,7 +514,19 @@ const ApprovedNetwork = (() => {
         const activated = !(definition.activeWhen || definition.activation || optionalMode(definition.mode)) ||
           proxy || seasonMatch || network.register.activeOccurrences?.some(x => x.id === e.id && x.broadcastDate === broadcastDate);
         let aired = false;
-        if (activated && memberTargets.length) {
+        const ledgerStart = ledger.length;
+        if (activated && replay && (block || memberTargets.length)) {
+          const rerun = blockReplay(q, endLimit, e.id);
+          if (rerun?.ready === q.cursor) {
+            airReplay(q, rerun, endLimit);
+            aired = true;
+          } else {
+            for (const edition of airedBlocks.get(q.number)) {
+              if (edition.id === e.id) edition.holdUntil = endLimit;
+            }
+          }
+        }
+        if (activated && !aired && !replay && memberTargets.length) {
           for (const member of memberTargets) {
             const child = network.definitions.get(member.id);
             const anchor = time.at(day, time.min(member.targetTime));
@@ -472,7 +536,8 @@ const ApprovedNetwork = (() => {
             else if (keep) unavailable.push({ channel: q.number, broadcastDate, id: child.id, parent: e.id, target: anchor });
           }
         }
-        if (activated && !aired) {
+        if (activated && !aired && !(replay && (block || memberTargets.length) &&
+            airedBlocks.get(q.number).some(edition => edition.id === e.id))) {
           const archive = seriesMode(definition.mode) || /^archive$/.test(definition.mode || '');
           const mode = replay ? 'repeat' : archive ? 'archive' : e.kind === 'premiere_or_archive' ? 'premiere' : 'programme';
           const v = pick(q, definition, start, endLimit, { replay, archive });
@@ -487,6 +552,16 @@ const ApprovedNetwork = (() => {
               if (!extra ||
                   !air(q, extra, definition, q.cursor, 'programme', limit)) break;
             }
+          }
+        }
+        if (aired && !replay && !(definition.activeWhen || definition.activation || optionalMode(definition.mode))) {
+          const rows = ledger.slice(ledgerStart).filter(row => row.kind !== 'repeat' && row.kind !== 'block_rerun');
+          // Record the edition as actually broadcast, including each member's original order.
+          if (rows.length && !rows.some(row => byId.get(row.id)?.kind === 'marathon')) {
+            const editions = airedBlocks.get(q.number);
+            editions.push({ id: e.id, name: definition.name, key: q.number + ':' + rows[0].start,
+              end: rows.at(-1).end, rows });
+            while (editions.length && q.cursor - editions[0].end >= 7 * DAY) editions.shift();
           }
         }
         if (!aired && keep) unavailable.push({ channel: q.number, broadcastDate, id: e.id, target,

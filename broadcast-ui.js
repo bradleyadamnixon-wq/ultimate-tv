@@ -1,12 +1,12 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-8';
+  const SCHEDULE_REVISION = 'approved-network-v018-9';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { programme: 'Programme', marathon: 'Marathon', full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
-    archive: 'Archive', archive_repeat: 'Archive repeat', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
+    archive: 'Archive', archive_repeat: 'Archive repeat', block_rerun: 'Block rerun', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
     premiere: 'Premiere', upcoming: 'Upcoming event', live: 'Confirmed live', unavailable: 'Unavailable',
     off_air: 'Off Air', repeat: 'Library repeat', filler: 'Filler', intermission: 'Intermission' };
   const defaults = { videos: {}, review: {}, sources: {}, playlists: {}, quota: {}, series: [],
@@ -301,7 +301,7 @@ const Broadcast = (() => {
       <div class="toolbar">${button('openReview', 'Review programmes')}</div></section>` : '';
     const rows = p.channels[channel].filter(row => row.kind !== 'ident' && row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
-      <strong>${e(row.title)}</strong>
+      <strong>${e(row.blockTitle && row.blockTitle !== row.title ? row.blockTitle + ' · ' + row.title : row.title)}</strong>
       ${row.id ? ' · ' + e([labels[row.kind], row.delaySeconds >= 60 ? 'Delayed ' + Math.floor(row.delaySeconds / 60) + ' min' : ''].filter(Boolean).join(' · ')) : ''}
       ${row.id && row.description ? '<p>' + e(row.description) + '</p>' : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
