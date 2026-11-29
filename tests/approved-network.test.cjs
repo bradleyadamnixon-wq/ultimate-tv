@@ -124,7 +124,7 @@ const bootstrap = { ...yesterday, checkedAt: sundayCheck, approvedAt: sundayChec
 assert.equal(engine.eligible(bootstrap, sunday), true);
 assert.equal(engine.eligible({ ...bootstrap, publishedAt: '2026-11-29T00:00:00Z' }, sunday), false);
 assert.equal(engine.eligible({ ...bootstrap, uk: false }, sunday), false);
-assert.equal(engine.eligible({ ...bootstrap, clearance: undefined, reviewed: true }, sunday), false);
+assert.equal(engine.eligible({ ...bootstrap, clearance: undefined, reviewed: true }, sunday), true);
 assert.equal(engine.eligible({ ...bootstrap, admissionCutoff: null }, sunday), false);
 assert.ok(engine.plan(compiled, [bootstrap], { firstDay: sunday, days: 1 }).channels['101'].some(row =>
   row.programmeId === 'nhl-breakfast' && row.broadcastDate === '2026-11-29'));

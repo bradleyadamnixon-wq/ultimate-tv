@@ -1,4 +1,4 @@
-const CACHE = 'ultimate-tv-shell-v2.0-first-run-bootstrap';
+const CACHE = 'ultimate-tv-shell-v2.0-approved-guide-recovery';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
