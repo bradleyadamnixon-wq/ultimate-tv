@@ -46,6 +46,7 @@ const UTV = (() => {
   const modes = new Set([
     "archive",
     "series_or_archive",
+    "matchday_review",
     "recent_highlights",
     "mixed",
     "new_or_archive",
@@ -136,6 +137,7 @@ const UTV = (() => {
         "archive",
         "clip",
         "highlight",
+        "analysis",
         "documentary",
         "recording",
         "premiere",
@@ -209,14 +211,20 @@ const UTV = (() => {
           if (a < z) tasks.push({ c, b, n, t: a, z });
         }
     }
+    const flagship = m.channels.find(channel => channel.channel.number === "101");
     function choose(q, filler, sharedFallback = false) {
       let { c, b, n, t, z } = q,
         items = [];
       if (b.enabled === false) return;
+      const matchdayReview = b.mode === "matchday_review";
+      if (matchdayReview && filler) return;
       const today = civil(t);
       const sundayFootball = n === "101" && dow(today) === "Sun" && !b.protected &&
         min(b.start) >= 540 && min(b.start) < 1380 && !b.seriesKey;
       const [saturday, friday] = [1, 2].map(days => new Date(today - days * D).toISOString().slice(0, 10));
+      const reserved = flagship.week[dow(today)].find(block => block.mode === "matchday_review" &&
+        block.enabled !== false && t < at(today, min(block.end)));
+      const reservedHandles = new Set(reserved?.handles.map(H));
       const handles = filler ? c.rules.fillerHandles : sharedFallback
         ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles : b.handles;
       const assigned = new Set(handles.map(H));
@@ -252,6 +260,9 @@ const UTV = (() => {
             if (!dep || dep.i >= cursors.get(dep.key) ||
               (intervals.get(v.afterEpisode) || []).some(([x, y]) => x <= t && y > t)) continue;
           }
+          const reviewContent = ["highlight", "analysis"].includes(v.kind) &&
+            [saturday, friday].includes(v.footballMatchDate);
+          if (matchdayReview ? !reviewContent : reviewContent && reservedHandles.has(h)) continue;
           const weekendPriority = sundayFootball && v.kind === "highlight"
             ? (v.footballMatchDate === saturday ? 2 : Number(v.footballMatchDate === friday)) : 0;
           if (!weekendPriority && !assigned.has(h)) continue;
@@ -302,7 +313,7 @@ const UTV = (() => {
           items.push({ v, k, a, l: last.get(k) || 0, end, weekendPriority });
         }
       }
-      let recent = [
+      let recent = matchdayReview || [
         "recent_highlights",
         "event_or_catchup",
         "new_or_archive",
@@ -310,6 +321,7 @@ const UTV = (() => {
       ].includes(b.mode);
       items.sort(
         (a, b) =>
+          (matchdayReview ? Number(b.v.kind === "highlight") - Number(a.v.kind === "highlight") : 0) ||
           Number(Boolean(b.weekendPriority)) - Number(Boolean(a.weekendPriority)) ||
           Number(t - a.l < 7 * D) - Number(t - b.l < 7 * D) ||
           b.weekendPriority - a.weekendPriority ||

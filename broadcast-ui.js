@@ -1,11 +1,11 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 3;
+  const SCHEDULE_REVISION = 4;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
-    archive: 'Archive', highlight: 'Highlights', clip: 'Short clip', recording: 'Livestream recording',
+    archive: 'Archive', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
     premiere: 'Premiere', upcoming: 'Upcoming event', live: 'Confirmed live', unavailable: 'Unavailable',
     filler: 'Filler', intermission: 'Intermission' };
   const defaults = { videos: {}, review: {}, sources: {}, playlists: {}, quota: {}, series: [],
@@ -271,7 +271,7 @@ const Broadcast = (() => {
         ${input('Duplicate identity (same programme across uploads)', 'identity', editing.identity || editing.title)}
         ${aliases.length ? '<p>Matching titles from other creators: ' + e(aliases.map(row => '@' + row.handle).join(', ')) + '</p>' : ''}
         ${input('Spoiler embargo episode ID', 'afterEpisode', editing.afterEpisode || '')}
-        ${input('Football match date (for highlights)', 'footballMatchDate', editing.footballMatchDate || '', 'date')}
+        ${input('Football match date (for highlights or analysis)', 'footballMatchDate', editing.footballMatchDate || '', 'date')}
         <p>Use the verified match date in UK time. Sunday’s Overtime Sports 1 prioritises Saturday and Friday match highlights.</p>
         ${input('Live priority (0–100)', 'priority', editing.priority || 0, 'number')}
         <label><input name="approved" type="checkbox" ${editing.approved ? 'checked' : ''}> Individually reviewed and suitable for broadcast</label>
@@ -382,7 +382,7 @@ const Broadcast = (() => {
           throw Error('A verified series entry must remain classified as a full episode or archive.');
         }
         const footballMatchDate = data.get('footballMatchDate');
-        if (footballMatchDate && kind !== 'highlight') throw Error('Set a football match date only for highlights.');
+        if (footballMatchDate && !['highlight', 'analysis'].includes(kind)) throw Error('Set a football match date for highlights or analysis.');
         if (footballMatchDate && footballMatchDate > new Intl.DateTimeFormat('sv-SE', {
           timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit'
         }).format(Date.now())) throw Error('Enter the date of a match that has already taken place.');

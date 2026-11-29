@@ -2,7 +2,7 @@
  * grants approval, and removed videos lose their current playback eligibility. */
 const ProgrammeCatalogue = (() => {
   const DAY = 86400000;
-  const kinds = ['full', 'standalone', 'documentary', 'archive', 'highlight', 'clip',
+  const kinds = ['full', 'standalone', 'documentary', 'archive', 'highlight', 'analysis', 'clip',
     'recording', 'premiere', 'upcoming', 'live', 'unavailable'];
   const limits = { daily: 400, freshness: 30 * DAY };
   const chunks = ids => Array.from({ length: Math.ceil(ids.length / 50) },

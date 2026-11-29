@@ -15,7 +15,7 @@
 
 ## Development branch
 
-The development branch starts at the working v1.8 release. The supplied master JSON and the Catalogue Lab's embedded master were equivalent. The engine reuses the Lab's London civil-time conversion, full-day validation, playlist-independent eligibility, interval scheduling and series cursor design. The source master is checked in unchanged and validates to **8 channels, 75 creators and 567 blocks**.
+The development branch starts at the working v1.8 release. The supplied master JSON and the Catalogue Lab's embedded master were equivalent. The engine reuses the Lab's London civil-time conversion, full-day validation, playlist-independent eligibility, interval scheduling and series cursor design. The supplied master was the baseline. The subsequent Sunday Premier League review block brings the timetable to **8 channels, 75 creators and 568 blocks**.
 
 The broadcast catalogue, editorial decisions, verified seasons, timetable overrides and persisted schedule use the separate `ultimate-tv-broadcast-v2` key. The legacy browser data and guide remain available through the existing app. Scheduled viewing shares the original watchlist and playback history. The service worker precaches the master and v2 scripts.
 
@@ -27,7 +27,7 @@ Current automatic discovery uses low-cost official upload playlists after the fi
 
 | Check | Status |
 | --- | --- |
-| Master roster and timing, all eight channels | Passed. 75 unique creator handles, 567 blocks and continuous empty-catalogue coverage. |
+| Master roster and timing, all eight channels | Passed. 75 unique creator handles, 568 blocks and continuous empty-catalogue coverage. |
 | Spring and autumn UK clock changes | Passed. 167-hour and 169-hour weeks, including missing and ambiguous local times. |
 | Editorial approval and public playback checks | Passed with fixtures for missing approval, unavailable, regional, age, embedding, stale and non-VOD states. |
 | Schedule duplication, programme length and shortages | Passed with fixtures for cross-distributor identity, no truncation and explicit intermission coverage. |

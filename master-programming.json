@@ -10,7 +10,7 @@
     "short": 2651,
     "eligibleFourMinutesOrLonger": 4378,
     "nominalWeeklyHours": 1344,
-    "programmingBlocks": 567
+    "programmingBlocks": 568
   },
   "networkRules": {
     "timezone": "Europe/London",
@@ -1342,6 +1342,17 @@
           },
           {
             "start": "09:00",
+            "end": "10:00",
+            "name": "Premier League Highlights & Reaction",
+            "handles": [
+              "skysportspremierleague"
+            ],
+            "mode": "matchday_review",
+            "protected": true,
+            "minDurationSeconds": 30
+          },
+          {
+            "start": "10:00",
             "end": "12:00",
             "name": "Sports Breakfast",
             "handles": [

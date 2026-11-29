@@ -19,3 +19,5 @@ The initial catalogue is empty. Until actual videos have been individually revie
 Run `python3 -m http.server 8765` from the project directory, then open `http://localhost:8765/`. Run `node --test tests/broadcast-engine.test.cjs` for the dependency-free engine checks. See [release review](RELEASE-REVIEW.md) for the v1.8 audit, migration approach and validation status.
 
 The browser checks are in `tests/browser-smoke.cjs` and `tests/browser-catalogue.cjs`. They use Playwright and a running local server. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use a system Chromium, or install Playwright’s Chromium. Set `ULTIMATE_TV_TEST_URL` to check a project subpath. The catalogue check intercepts YouTube and Data API traffic with fictional fixtures.
+
+On Sundays at 09:00 UK time, Sports 1 runs **Premier League Highlights & Reaction** with reviewed Friday and Saturday uploads from Sky Sports Premier League. Set the match date and classify each upload as Highlights or Post-match analysis.

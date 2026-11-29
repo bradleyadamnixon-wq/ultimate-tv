@@ -17,8 +17,8 @@ function video(i, handle, overrides = {}) {
   };
 }
 
-test('master roster, all 567 blocks and UK daylight saving transitions', () => {
-  assert.deepEqual(engine.validate(master), { channels: 8, creators: 75, blocks: 567 });
+test('master roster, all 568 blocks and UK daylight saving transitions', () => {
+  assert.deepEqual(engine.validate(master), { channels: 8, creators: 75, blocks: 568 });
   for (const [start, hours] of [[Date.UTC(2026, 2, 23), 167], [Date.UTC(2026, 9, 18, 23), 169]]) {
     const plan = engine.plan(master, [], [], start);
     const audit = engine.audit(plan);
@@ -89,7 +89,7 @@ test('live allocation deduplicates match identity and protects Gold', () => {
 });
 
 test('Sunday Sports 1 leads with Saturday and includes Friday before repeats', () => {
-  const start = Date.UTC(2026, 10, 29, 9);
+  const start = Date.UTC(2026, 10, 29, 10);
   const checked = start - 1000;
   const fit = { checked, duration: 120, kind: 'highlight', published: '2026-11-29T07:00:00Z' };
   const saturday = video(20, 'skysportsfootball', { ...fit, footballMatchDate: '2026-11-28' });
@@ -108,4 +108,19 @@ test('Sunday Sports 1 leads with Saturday and includes Friday before repeats', (
   assert.ok(sunday.length >= 2);
   assert.ok(sunday.every((row, i) => !i || row.start - sunday[i - 1].start >= 3 * 3600000));
   assert.deepEqual(engine.audit(plan).errors, []);
+});
+
+test('Sunday Premier League review airs approved Sky match highlights before analysis', () => {
+  const start = Date.UTC(2026, 10, 29, 9);
+  const details = { checked: start, footballMatchDate: '2026-11-28', duration: 190 };
+  const sky = 'skysportspremierleague';
+  const highlights = video(30, sky, { ...details, kind: 'highlight' });
+  const reaction = video(31, sky, { ...details, kind: 'analysis' });
+  const otherCreator = video(32, 'skysportsfootball', { ...details, kind: 'highlight' });
+  const unreviewed = video(33, sky, { ...details, kind: 'analysis', approved: false });
+  const plan = engine.plan(master, [reaction, otherCreator, unreviewed, highlights], [], start, start);
+  const block = plan.channels['101'].filter(row => row.start < start + 3600000);
+  assert.equal(block[0].block, 'Premier League Highlights & Reaction');
+  assert.deepEqual(block.filter(row => row.id).map(row => row.id), [highlights.id, reaction.id]);
+  assert.equal(block.at(-1).kind, 'intermission');
 });
