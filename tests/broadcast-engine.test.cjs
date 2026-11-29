@@ -1,0 +1,89 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const engine = require('../broadcast-engine.js');
+const master = require('../master-programming.json');
+const DAY = 86400000;
+const START = Date.UTC(2026, 10, 30);
+const AS_OF = START - 1000;
+
+function video(i, handle, overrides = {}) {
+  return {
+    id: 'TEST' + String(i).padStart(7, '0'),
+    title: 'Fictional episode ' + i,
+    handle, duration: 600, state: 'none', kind: 'full',
+    public: true, embeddable: true, gb: true, ageRestricted: false,
+    approved: true, checked: AS_OF, published: new Date(AS_OF - DAY).toISOString(),
+    ...overrides
+  };
+}
+
+test('master roster, all 567 blocks and UK daylight saving transitions', () => {
+  assert.deepEqual(engine.validate(master), { channels: 8, creators: 75, blocks: 567 });
+  for (const [start, hours] of [[Date.UTC(2026, 2, 23), 167], [Date.UTC(2026, 9, 18, 23), 169]]) {
+    const plan = engine.plan(master, [], [], start);
+    const audit = engine.audit(plan);
+    assert.deepEqual(audit.errors, []);
+    assert.equal(audit.total / (8 * 3600000), hours);
+    assert.equal(audit.filled, 0);
+  }
+  assert.equal(engine.at(Date.UTC(2026, 2, 29), 90), Date.UTC(2026, 2, 29, 1));
+  assert.equal(engine.at(Date.UTC(2026, 9, 25), 90), Date.UTC(2026, 9, 25, 0, 30));
+});
+
+test('approval is independent of API eligibility and expired metadata fails closed', () => {
+  const fixture = video(1, 'WWE');
+  assert.ok(engine.eligible(fixture, START));
+  for (const invalid of [
+    { approved: false }, { public: false }, { gb: false }, { ageRestricted: true },
+    { embeddable: false }, { checked: START - 30 * DAY }, { state: 'upcoming' }, { state: 'live' }
+  ]) assert.equal(engine.eligible({ ...fixture, ...invalid }, START), false);
+});
+
+test('network never overlaps canonical documentaries, truncates videos or invents content', () => {
+  const videos = [
+    video(1, 'historyhit', { kind: 'documentary', identity: 'same-documentary' }),
+    video(2, 'AbsoluteHistoryChannel', { kind: 'documentary', identity: 'same-documentary' }),
+    video(3, 'FallofCivilizations', { kind: 'documentary', duration: 800000 })
+  ];
+  const plan = engine.plan(master, videos, [], START, AS_OF);
+  assert.deepEqual(engine.audit(plan).errors, []);
+  const airings = Object.values(plan.channels).flat().filter(row => row.id);
+  assert.ok(airings.length);
+  for (const p of airings) assert.equal(p.end - p.start, videos.find(v => v.id === p.id).duration * 1000);
+});
+
+test('verified Jet Lag order is independent of viewing history and spoiler clips are withheld', () => {
+  const a = video(4, 'JetLagTheGame'), b = video(5, 'JetLagTheGame');
+  const spoiler = video(6, 'JetLagTheGame', { kind: 'clip', duration: 60, afterEpisode: b.id });
+  const series = [{ key: 'jet-lag', handle: a.handle, verified: true, ids: [a.id, b.id] }];
+  const plan = engine.plan(master, [b, a, spoiler], series, START, AS_OF, [], { history: { [a.id]: { time: 555 } } });
+  const airings = plan.channels['402'].filter(r => r.id);
+  assert.equal(airings[0].id, a.id);
+  assert.ok(!airings.some(r => r.id === spoiler.id));
+  assert.deepEqual(engine.audit(plan).errors, []);
+});
+
+test('Transformers stays overnight and Jake and Amir only fills gaps', () => {
+  const robot = video(7, 'transformers');
+  const filler = video(8, 'JakeandAmir', { kind: 'clip', duration: 60 });
+  const series = [{ key: 'robots', handle: robot.handle, verified: true, ids: [robot.id] }];
+  const plan = engine.plan(master, [robot, filler], series, START, AS_OF);
+  const rows = plan.channels['401'].filter(r => r.id);
+  assert.ok(rows.some(r => r.id === robot.id));
+  assert.ok(rows.some(r => r.id === filler.id));
+  for (const r of rows) {
+    if (r.id === robot.id) assert.ok(engine.parts(r.start).hour < 2 && engine.parts(r.end - 1).hour < 2);
+    else assert.equal(r.kind, 'filler');
+  }
+});
+
+test('live allocation deduplicates match identity and protects Gold', () => {
+  const handles = master.networkRules.sharedPools[0].handles;
+  const live = { kind: 'live', state: 'live', actualStart: AS_OF, priority: 80 };
+  const main = video(9, handles[0], { ...live, identity: 'match' });
+  const duplicate = video(10, handles[1], { ...live, identity: 'match', priority: 79 });
+  const alt = video(11, handles[2], { ...live, priority: 50 });
+  const premiere = video(12, handles[3], { ...live, kind: 'premiere', priority: 100 });
+  assert.deepEqual(engine.allocateLive([main, duplicate, alt, premiere], handles, START), { 101: main, 102: alt });
+  assert.deepEqual(engine.allocateLive([{ ...main, actualEnd: START }], handles, START), {});
+});

@@ -1,0 +1,462 @@
+const UTV = (() => {
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    D = 86400000,
+    H = (x) => String(x).toLowerCase(),
+    valid = (x) => /^[A-Za-z0-9_-]{11}$/.test(x || "");
+  const df = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = (t) =>
+    Object.fromEntries(
+      df
+        .formatToParts(new Date(t))
+        .filter((x) => x.type !== "literal")
+        .map((x) => [x.type, +x.value]),
+    );
+  const civil = (t) => {
+    let p = parts(t);
+    return Date.UTC(p.year, p.month - 1, p.day);
+  };
+  const utc = (p) =>
+    Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  function at(d, m) {
+    let x = d + m * 60000;
+    for (let k = 0; k <= 60; k++) {
+      let y = x + k * 60000;
+      for (const off of [3600000, 0]) {
+        if (utc(parts(y - off)) === y) return y - off;
+      }
+    }
+    throw Error("UK time conversion failed");
+  }
+  const dow = (d) => days[(new Date(d).getUTCDay() + 6) % 7];
+  function min(s) {
+    if (s === "24:00") return 1440;
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)) throw Error("Bad time " + s);
+    let [h, m] = s.split(":").map(Number);
+    return h * 60 + m;
+  }
+  const modes = new Set([
+    "archive",
+    "series_or_archive",
+    "recent_highlights",
+    "mixed",
+    "new_or_archive",
+    "event_or_catchup",
+    "clip_block",
+    "full_episode_or_clips",
+    "premiere_or_archive",
+    "catchup",
+  ]);
+  function validate(m) {
+    if (
+      m?.schema !== "ultimate-tv-master-programming-draft-v1" ||
+      m.timezone !== "Europe/London" ||
+      m.channels?.length !== 8
+    )
+      throw Error("Not the eight-channel master file");
+    let seen = new Set(),
+      handles = new Set(),
+      count = 0,
+      shared = m.networkRules?.sharedPools?.find(
+        (x) => x.id === "overtime",
+      )?.handles;
+    if (!Array.isArray(shared) || new Set(shared.map(H)).size !== 25)
+      throw Error("Invalid sports pool");
+    for (const c of m.channels) {
+      let n = c.channel.number;
+      if (
+        !["101", "102", "103", "201", "301", "401", "402", "501"].includes(n) ||
+        seen.has(n)
+      )
+        throw Error("Invalid channel " + n);
+      seen.add(n);
+      for (const x of c.creators) {
+        if (handles.has(H(x.handle))) throw Error("Duplicate creator");
+        handles.add(H(x.handle));
+      }
+      let pool = new Set(
+        (n.startsWith("10") ? shared : c.creators.map((x) => x.handle)).map(H),
+      );
+      if (!c.rules.fillerHandles.every((h) => pool.has(H(h))))
+        throw Error("Invalid fillers");
+      for (const d of days) {
+        let prev = 0;
+        for (const b of c.week[d]) {
+          if (
+            min(b.start) !== prev ||
+            min(b.end) <= prev ||
+            !b.name ||
+            !modes.has(b.mode) ||
+            !Array.isArray(b.handles) ||
+            !b.handles.length ||
+            b.handles.some((h) => !pool.has(H(h))) ||
+            !Number.isInteger(b.minDurationSeconds) ||
+            b.minDurationSeconds < 1 ||
+            typeof b.protected !== "boolean"
+          )
+            throw Error("Invalid block " + n + " " + d + " " + b.name);
+          prev = min(b.end);
+          count++;
+        }
+        if (prev !== 1440) throw Error("Incomplete day " + d);
+      }
+    }
+    if (handles.size !== 75 || shared.some((h) => !handles.has(H(h))))
+      throw Error("Invalid creator count or pool");
+    return { channels: seen.size, creators: handles.size, blocks: count };
+  }
+  function eligible(v, asof) {
+    return (
+      v &&
+      valid(v.id) &&
+      v.approved === true &&
+      v.public === true &&
+      v.embeddable === true &&
+      v.gb === true &&
+      v.ageRestricted === false &&
+      v.state === "none" &&
+      Number.isFinite(v.duration) &&
+      v.duration > 0 &&
+      Number.isFinite(v.checked) &&
+      v.checked <= asof &&
+      asof - v.checked < 30 * D &&
+      Number.isFinite(Date.parse(v.published)) &&
+      Date.parse(v.published) <= asof &&
+      [
+        "standalone",
+        "full",
+        "archive",
+        "clip",
+        "highlight",
+        "documentary",
+        "recording",
+        "premiere",
+      ].includes(v.kind)
+    );
+  }
+  function plan(
+    m,
+    vs,
+    series,
+    start,
+    asof = Date.now(),
+    prior = [],
+    options = {},
+  ) {
+    validate(m);
+    const first = civil(start),
+      finish = options.finish || at(first + 7 * D, 0),
+      tasks = [],
+      out = {},
+      last = new Map(),
+      lastSeries = new Map(),
+      intervals = new Map(),
+      byH = new Map(),
+      member = new Map(),
+      cursors = new Map();
+    let canonical = new Set(),
+      seenIds = new Set();
+    for (const x of vs) {
+      if (!eligible(x, asof) || seenIds.has(x.id)) continue;
+      seenIds.add(x.id);
+      let h = H(x.handle);
+      if (!byH.has(h)) byH.set(h, []);
+      byH.get(h).push(x);
+    }
+    for (const a of series) {
+      if (!a.verified || !a.ids.length || canonical.has(a.key)) continue;
+      canonical.add(a.key);
+      cursors.set(a.key, options.cursors?.[a.key] || 0);
+      a.ids.forEach((id, i) => member.set(id, { key: a.key, i }));
+    }
+    const identity = (v) => v.identity || v.id;
+    function record(p) {
+      if (!p.id) return;
+      for (const k of new Set([p.identity || p.id, p.id])) {
+        last.set(k, Math.max(last.get(k) || 0, p.start));
+        if (!intervals.has(k)) intervals.set(k, []);
+        intervals.get(k).push([p.start, p.end]);
+      }
+      let x = p.catchup ? null : member.get(p.id);
+      if (x && !p.interrupted && cursors.get(x.key) >= x.i) {
+        if (cursors.get(x.key) === x.i) cursors.set(x.key, x.i + 1);
+        lastSeries.set(x.key, p.start);
+      }
+    }
+    prior
+      .slice()
+      .sort((a, b) => a.start - b.start)
+      .forEach(record);
+    for (const c of m.channels) {
+      let n = c.channel.number;
+      out[n] = [];
+      for (let d = first; at(d, 0) < finish; d += D)
+        for (const b of c.week[dow(d)]) {
+          let a = Math.max(options.starts?.[n] ?? start, at(d, min(b.start))),
+            z = Math.min(finish, at(d, min(b.end)));
+          if (a < z) tasks.push({ c, b, n, t: a, z });
+        }
+    }
+    function choose(q, filler, sharedFallback = false) {
+      let { c, b, n, t, z } = q,
+        items = [];
+      if (b.enabled === false) return;
+      const handles = filler ? c.rules.fillerHandles : sharedFallback
+        ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles : b.handles;
+      for (const h of handles.map(H)) {
+        if (h === "jakeandamir" && !filler) continue;
+        if (
+          h === "transformers" &&
+          !(n === "401" && min(b.start) >= 0 && min(b.end) <= 120)
+        )
+          continue;
+        for (const v of byH.get(h) || []) {
+          let k = identity(v),
+            a = member.get(v.id),
+            end = t + v.duration * 1000;
+          if (
+            end > z ||
+            Date.parse(v.published) > t ||
+            [
+              ...(intervals.get(k) || []),
+              ...(k === v.id ? [] : intervals.get(v.id) || []),
+            ].some(([x, y]) => x < end && y > t)
+          )
+            continue;
+          if (
+            (n === "103" || (!filler && b.mode === "archive")) &&
+            v.kind !== "archive"
+          )
+            continue;
+          if (v.afterEpisode) {
+            const dep = member.get(v.afterEpisode);
+            if (!dep || dep.i >= cursors.get(dep.key) ||
+              (intervals.get(v.afterEpisode) || []).some(([x, y]) => x <= t && y > t)) continue;
+          }
+          const previous = last.get(k);
+          if (previous !== undefined && civil(previous) === civil(t) && b.mode !== "catchup") continue;
+          if (filler) {
+            if (
+              a ||
+              h === "jetlagthegame" ||
+              !["clip", "archive"].includes(v.kind) ||
+              v.duration < (c.rules.fillerMinDurationSeconds || 30) ||
+              v.duration >= (c.rules.fillerMaxDurationSecondsExclusive || 240)
+            )
+              continue;
+          } else {
+            if (
+              v.duration < b.minDurationSeconds ||
+              (b.mode === "clip_block" &&
+                !["clip", "highlight"].includes(v.kind))
+            )
+              continue;
+            if (
+              (h === "jetlagthegame" && !a) ||
+              (h === "transformers" && !a && v.kind !== "clip")
+            )
+              continue;
+            if (b.seriesKey && a?.key !== b.seriesKey) continue;
+            const lastEpisode = a ? lastSeries.get(a.key) : undefined;
+            if (lastEpisode !== undefined && lastEpisode !== null &&
+                civil(lastEpisode) === civil(t) && b.mode !== "catchup" &&
+                !(b.marathon ?? /marathon/i.test(b.name))) continue;
+            if (
+              v.kind === "premiere" &&
+              (!["premiere_or_archive", "new_or_archive"].includes(b.mode) ||
+                last.has(k))
+            )
+              continue;
+            if (
+              a &&
+              (b.mode === "catchup"
+                ? a.i >= cursors.get(a.key)
+                : a.i !== cursors.get(a.key))
+            )
+              continue;
+            if (b.mode === "catchup" && !last.has(k)) continue;
+          }
+          items.push({ v, k, a, l: last.get(k) || 0, end });
+        }
+      }
+      let recent = [
+        "recent_highlights",
+        "event_or_catchup",
+        "new_or_archive",
+        "premiere_or_archive",
+      ].includes(b.mode);
+      items.sort(
+        (a, b) =>
+          Number(t - a.l < 7 * D) - Number(t - b.l < 7 * D) ||
+          Number(!a.a) - Number(!b.a) ||
+          Number(Boolean(options.history?.[a.v.id])) -
+            Number(Boolean(options.history?.[b.v.id])) ||
+          (recent && a.l === 0 && b.l === 0
+            ? Date.parse(b.v.published) - Date.parse(a.v.published)
+            : a.l - b.l) ||
+          a.v.id.localeCompare(b.v.id),
+      );
+      return items[0];
+    }
+    let count = 0;
+    while (tasks.length) {
+      tasks.sort(
+        (a, b) =>
+          a.t - b.t ||
+          Number(b.b.protected) - Number(a.b.protected) ||
+          (b.b.priority || 0) - (a.b.priority || 0) ||
+          +a.n - +b.n,
+      );
+      let q = tasks.shift(),
+        v = choose(q, false),
+        f = false;
+      if (!v && !q.b.protected && (q.n === "101" || q.n === "102") &&
+          q.b.mode === "event_or_catchup") v = choose(q, false, true);
+      if (!v) {
+        v = choose(q, true);
+        f = true;
+      }
+      let p = v
+        ? {
+            id: v.v.id,
+            title: v.v.title,
+            handle: v.v.handle,
+            identity: v.k,
+            start: q.t,
+            end: v.end,
+            block: q.b.name,
+            kind: f ? "filler" : v.v.kind,
+            protected: q.b.protected,
+            catchup: q.b.mode === "catchup",
+            synthetic: !!v.v.synthetic,
+            episode: v.a ? `Episode ${v.a.i + 1}` : null,
+          }
+        : {
+            id: null,
+            title: "Intermission",
+            start: q.t,
+            end: q.z,
+            block: q.b.name,
+            kind: "intermission",
+            protected: q.b.protected,
+          };
+      out[q.n].push(p);
+      record(p);
+      if (p.end < q.z) {
+        q.t = p.end;
+        tasks.push(q);
+      }
+      if (++count > 50000)
+        throw Error("Too many short clips; reduce catalogue size");
+    }
+    return {
+      start,
+      finish,
+      created: asof,
+      channels: out,
+      seriesCursors: Object.fromEntries(cursors),
+    };
+  }
+  function current(p, n, t) {
+    return p?.channels?.[n]?.find((x) => x.start <= t && t < x.end);
+  }
+  function audit(p) {
+    let errors = [],
+      total = 0,
+      filled = 0,
+      by = new Map();
+    for (const [n, rows] of Object.entries(p.channels)) {
+      let t = p.start;
+      for (const x of rows) {
+        if (x.start !== t || x.end <= x.start)
+          errors.push("Gap or overlap " + n);
+        t = x.end;
+        total += x.end - x.start;
+        if (x.id) {
+          filled += x.end - x.start;
+          let k = x.identity || x.id;
+          if (!by.has(k)) by.set(k, []);
+          by.get(k).push(x);
+        }
+      }
+      if (t !== p.finish) errors.push("Incomplete horizon " + n);
+    }
+    for (const rows of by.values()) {
+      rows.sort((a, b) => a.start - b.start);
+      for (let i = 1; i < rows.length; i++)
+        if (rows[i].start < rows[i - 1].end)
+          errors.push("Duplicate simultaneous episode");
+    }
+    return {
+      errors,
+      total,
+      filled,
+      blocks: Object.values(p.channels).reduce((n, r) => n + r.length, 0),
+    };
+  }
+  return {
+    days,
+    H,
+    valid,
+    min,
+    at,
+    civil,
+    parts,
+    dow,
+    validate,
+    eligible,
+    plan,
+    audit,
+    current,
+  };
+})();
+if (typeof module !== "undefined") module.exports = UTV;
+
+// YouTube reports broadcast state for both streams and premieres. The editorial
+// classification is required in addition to provider confirmation.
+UTV.allocateLive = function (catalogue, sportsHandles, asof) {
+  const pool = new Set(sportsHandles.map(UTV.H));
+  const candidates = catalogue.filter(
+    (v) =>
+      v.approved === true &&
+      v.kind === "live" &&
+      v.state === "live" &&
+      v.actualStart &&
+      v.actualStart <= asof &&
+      !v.actualEnd &&
+      v.public &&
+      v.embeddable &&
+      v.gb &&
+      v.ageRestricted === false &&
+      v.checked <= asof &&
+      asof - v.checked < 5 * 60000 &&
+      pool.has(UTV.H(v.handle)),
+  );
+  candidates.sort(
+    (a, b) =>
+      (b.priority || 0) - (a.priority || 0) ||
+      a.actualStart - b.actualStart ||
+      a.id.localeCompare(b.id),
+  );
+  const used = new Set();
+  const result = {};
+  for (const number of ["101", "102"]) {
+    const event = candidates.find(
+      (v) => !used.has(v.id) && !used.has(v.identity || v.id),
+    );
+    if (event) {
+      used.add(event.id);
+      used.add(event.identity || event.id);
+      result[number] = event;
+    }
+  }
+  return result;
+};
