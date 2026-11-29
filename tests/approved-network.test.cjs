@@ -74,3 +74,42 @@ assert.equal(marathon.kind, 'marathon');
 assert.ok(marathon.matches.includes('tna-marathons'));
 assert.ok(!marathon.matches.includes('tna-sunday'));
 console.log('PASS approved register, midnight lock, DST, no truncation, reset, repeats, sequences, overlap, eligibility and marathon classification');
+
+const nhl = creators.get('nhl');
+const highlight = {
+  id: 'FIXTURE0006',
+  snippet: { channelId: nhl.channelId, publishedAt: '2026-11-29T21:00:00Z',
+    title: 'Oilers vs Ducks | NHL Game Highlights', liveBroadcastContent: 'none' },
+  status: { privacyStatus: 'public', uploadStatus: 'processed', embeddable: true },
+  contentDetails: { duration: 'PT9M' }
+};
+const checkedAt = '2026-11-29T23:00:00Z';
+const classify = (item, owner = nhl) => engine.classifyUpload(compiled, owner, item, checkedAt);
+const qualified = classify(highlight);
+assert.ok(engine.cleared(qualified));
+assert.ok(qualified.matches.includes('nhl-breakfast'));
+assert.equal(qualified.reviewed, false);
+for (const details of [{ duration: null }, { regionRestriction: { blocked: ['GB'] } },
+  { contentRating: { ytRating: 'ytAgeRestricted' } }]) {
+  assert.equal(classify({ ...highlight, contentDetails: { ...highlight.contentDetails, ...details } }).disposition, 'excluded');
+}
+assert.equal(engine.cleared(classify({ ...highlight,
+  snippet: { ...highlight.snippet, title: 'NHL Highlights Watchalong' } })), false);
+const hockeyGuy = creators.get('thehockeyguy');
+const gameReview = classify({ ...highlight, id: 'FIXTURE0007',
+  snippet: { ...highlight.snippet, channelId: hockeyGuy.channelId, title: 'NHL Game Reviews — Tuesday' } }, hockeyGuy);
+assert.ok(gameReview.matches.includes('nhl-breakfast'));
+const hundred = creators.get('thehundred');
+const seasonal = classify({ ...highlight, id: 'FIXTURE0009',
+  snippet: { ...highlight.snippet, channelId: hundred.channelId, title: 'The Hundred | Match Highlights' } }, hundred);
+assert.ok(seasonal.matches.includes('the-hundred-tonight'));
+const onAir = engine.plan(compiled, [qualified, gameReview, seasonal], { days: 1 }).channels['101'];
+const breakfast = onAir.filter(row => row.programmeId === 'nhl-breakfast' && !row.catchup);
+assert.deepEqual(breakfast.map(row => row.id), [qualified.id, gameReview.id]);
+assert.ok(onAir.some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
+assert.equal(engine.plan(compiled, [], { days: 1 }).unavailable.some(row =>
+  row.id === 'the-hundred-tonight' && row.reason.includes('Seasonal')), true);
+const resumed = engine.plan(network, [episode(2, 4)], { firstDay: EPOCH + DAY, days: 2,
+  episodeHistory: { 'classic:classic:one': { next: 2, broadcastDate: '2026-11-30' } } });
+assert.deepEqual(resumed.channels['101'].filter(row => row.id).map(row => row.id), ['FIXTURE0004']);
+console.log('PASS programme-rule qualification, automatic NHL and seasonal selection, metadata restrictions and saved episode progression');
