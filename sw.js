@@ -1,1 +1,34 @@
-const CACHE='ultimate-tv-shell-v2.0';const SHELL=['./','./index.html','./style.css?v=2.0','./app-v1.8.js?v=2.0','./data.js','./broadcast-engine.js','./programme-catalogue.js','./broadcast-ui.js','./master-programming.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('ultimate-tv-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{let u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==self.location.origin)return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request).then(r=>r||(e.request.mode==='navigate'?caches.match('./index.html'):Response.error()))))});
+const CACHE = 'ultimate-tv-shell-v2.0';
+const SCOPE = new URL(self.registration.scope);
+const SHELL = [
+  './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
+  './data.js', './broadcast-engine.js', './programme-catalogue.js',
+  './broadcast-ui.js', './master-programming.json', './manifest.webmanifest',
+  './icon-192.png', './icon-512.png'
+].map(path => new URL(path, SCOPE).href);
+const urls = new Set(SHELL);
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))
+    .then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith('ultimate-tv-shell-') && key !== CACHE)
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', event => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== SCOPE.origin) return;
+  const appNavigation = request.mode === 'navigate' &&
+    (url.pathname === SCOPE.pathname || url.pathname === new URL('index.html', SCOPE).pathname);
+  if (!appNavigation && !urls.has(url.href)) return;
+  event.respondWith(caches.open(CACHE).then(async cache => {
+    const cached = await cache.match(appNavigation ? SHELL[1] : request);
+    return cached || fetch(request);
+  }));
+});
