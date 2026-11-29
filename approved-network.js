@@ -216,8 +216,9 @@ const ApprovedNetwork = (() => {
         (v.flags || []).some(flag => ['short', 'suspected-short', 'promotion'].includes(flag))) return false;
     if (proxy) return v.disposition !== 'excluded';
     const checked = timestamp(v.checkedAt);
-    const admittedToday = v.clearance === 'programme-rule' && v.admissionCutoff === cutoff &&
-      checked >= cutoff && time.at(time.civil(checked), 0) === cutoff;
+    const admittedAt = v.reviewed === true ? timestamp(v.approvedAt) : checked;
+    const admittedToday = v.admissionCutoff === cutoff && Number.isFinite(admittedAt) &&
+      admittedAt >= cutoff && time.at(time.civil(admittedAt), 0) === cutoff;
     return v.public === true && v.ageAppropriate === true && cleared(v) &&
       Number.isFinite(checked) && cutoff - timestamp(v.verifiedAt || v.checkedAt) < 30 * DAY &&
       (admittedToday || checked < cutoff && timestamp(v.approvedAt) < cutoff);
@@ -360,8 +361,12 @@ const ApprovedNetwork = (() => {
         return true;
       }
 
+      const recovery = catalogue.some(v => v.manualBootstrap === cutoff);
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
-        [...network.programmes.values()].filter(p => p.channel === number && /archive|dynamic|^flexible/.test(p.mode) && !p.premiere)]));
+        [...network.programmes.values()].filter(p => p.channel === number &&
+          (/archive|dynamic|^flexible/.test(p.mode) && !p.premiere ||
+          recovery && /fixed_premiere|weekly_block/.test(p.mode) && !p.episodeOrder))]));
+
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
         const start = q.cursor + (q.previous ? TRANSITION : 0);
@@ -371,9 +376,13 @@ const ApprovedNetwork = (() => {
         const selections = archiveByChannel[q.number].flatMap(def => {
           const marathon = /marathon/.test(def.id);
           if (marathon && !canMarathon) return [];
-          const archive = /archive/.test(def.mode);
+          const recoverySlot = /fixed_premiere|weekly_block/.test(def.mode);
+          const archive = /archive/.test(def.mode) || recoverySlot;
           const aired = v => Math.max(last.get(v.id) || 0, last.get(v.identity || v.id) || 0);
           const v = pick(q, def, start, end, { archive, marathon, filter: item => {
+            if (recoverySlot && (item.manualBootstrap !== cutoff || item.sequence ||
+                !['episode', 'documentary', 'event replay', 'feature', 'podcast', 'compilation'].includes(item.kind) ||
+                /news|preview|reaction|highlights|daily/.test(def.id + ' ' + text(def.name)))) return false;
             const promised = q.entries.some(reservation => reservation.kind !== 'repeat' &&
               (item.matches.includes(reservation.id) || reservation.members.some(member => item.matches.includes(member.id))));
             if (promised) return false;

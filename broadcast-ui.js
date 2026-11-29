@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-5';
+  const SCHEDULE_REVISION = 'approved-network-v018-6';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -57,8 +57,29 @@ const Broadcast = (() => {
       const approved = Date.parse(row.approvedAt);
       return Number.isFinite(approved) ? Math.min(earliest, UTV.civil(approved)) : earliest;
     }, visibleFrom);
-    const plan = ApprovedNetwork.plan(network, cleared, { firstDay: startDay, visibleFrom, episodeHistory: state.episodeHistory,
-      days: Math.round((today + 7 * DAY - startDay) / DAY) });
+    const settings = { firstDay: startDay, visibleFrom, episodeHistory: state.episodeHistory,
+      days: Math.round((today + 7 * DAY - startDay) / DAY) };
+    let plan = ApprovedNetwork.plan(network, cleared, settings);
+    // Recover already-reviewed uploads from the previous build when the day has no programmes.
+    const civilDate = new Date(today).toISOString().slice(0, 10);
+    const emptyStations = new Set(Object.entries(plan.channels).filter(([, rows]) =>
+      !rows.some(row => row.id && row.broadcastDate === civilDate)).map(([number]) => number));
+    if (emptyStations.size) {
+      const cutoff = UTV.at(today, 0);
+      const recovery = cleared.filter(row => row.reviewed && !row.admissionCutoff &&
+        Number.isFinite(Date.parse(row.approvedAt)) && UTV.civil(Date.parse(row.approvedAt)) === today &&
+        Date.parse(row.publishedAt) < cutoff &&
+        row.matches.some(id => emptyStations.has(network.definitions.get(id)?.channel)));
+      if (recovery.length) {
+        for (const row of recovery) {
+          if (state.localClearance?.[row.id] === row) {
+            row.admissionCutoff = cutoff;
+            row.manualBootstrap = cutoff;
+          }
+        }
+        plan = ApprovedNetwork.plan(network, cleared, settings);
+      }
+    }
     const history = new Map((state.approvedHistory || []).map(row => [row.channel + ':' + row.start, row]));
     for (const row of [...(saved?.ledger || []), ...plan.ledger]) {
       if (row.end <= t && row.end >= t - 30 * DAY) history.set(row.channel + ':' + row.start, row);
@@ -105,6 +126,12 @@ const Broadcast = (() => {
       return;
     }
     if (task === 'exportIntake') return exportIntake();
+    if (task === 'catchUp') {
+      const t = Date.now();
+      const row = lastProgramme(id, schedule(false, t), t);
+      if (row) app.play({ id: row.id, title: row.title, description: 'Catch-up', offset: 0 });
+      return;
+    }
     if (task === 'tune' || task === 'restart') return tune(id, task === 'restart');
     if (task === 'adjacent') {
       const numbers = master.channels.map(room);
@@ -207,6 +234,12 @@ const Broadcast = (() => {
     }, 1000);
   }
 
+  function lastProgramme(number, plan, t) {
+    const cutoff = UTV.at(UTV.civil(t), 0);
+    return plan.channels[number]?.findLast(row => row.id && row.end <= t &&
+      ApprovedNetwork.eligible(entry(row.id), cutoff, false));
+  }
+
   function guide() {
     const now = Date.now();
     const p = schedule();
@@ -223,7 +256,8 @@ const Broadcast = (() => {
         <div class="broadcast-on-now"><p><b>On Now</b> ${e(on?.title || 'Intermission')}
         ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}</div>
         <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at ' + time.format(on.end) + ' UK time' : upcoming?.title || 'Intermission')}</p>
-        ${button('tune', 'Tune in', n)}</article>`;
+        ${button('tune', 'Tune in', n)}
+        ${!on?.id && lastProgramme(n, p, now) ? button('catchUp', 'Watch last programme', n) : ''}</article>`;
     });
     const hasProgrammes = programmesToday(p, now);
     const gaps = p.unavailable.filter(row => row.channel === channel && row.target >= start && row.target < end);
@@ -347,7 +381,11 @@ const Broadcast = (() => {
       reviewed: true, approvedAt: new Date().toISOString() } };
     state.reviewRevision = (state.reviewRevision || 0) + 1;
     persist();
-    reviewMessage = 'Approved for this device. The guide can use it from the next UK broadcast day.';
+    const plan = schedule();
+    const today = new Date(UTV.civil(Date.now())).toISOString().slice(0, 10);
+    const todayRow = Object.values(plan.channels).flat().find(item => item.id === id && item.broadcastDate === today);
+    reviewMessage = todayRow ? 'Approved and scheduled for today at ' + time.format(todayRow.start) + ' UK time.' :
+      'Approved for this device. It can air when a matching slot is available.';
     refreshReview();
   }
 
@@ -386,8 +424,10 @@ const Broadcast = (() => {
       reviewMessage = `Scan finished. ${stationCount} of 7 stations have programmes today.${skipped}`;
       persist();
     } catch (err) {
-      reviewMessage = err.reason === 'quotaExceeded' ? 'YouTube API quota reached. Try again after it resets.' :
-        'The scan stopped because YouTube could not complete a request. Check the API connection and try again.';
+      const reason = /^[a-z][a-zA-Z0-9_]{0,50}$/.test(err.reason || '') ? err.reason : '';
+      const detail = [err.status ? 'HTTP ' + err.status : '', reason].filter(Boolean).join(' / ');
+      reviewMessage = reason === 'quotaExceeded' ? 'YouTube API quota reached. Try again after it resets.' :
+        `Scan stopped after ${resume.index} of ${sources.length} sources${detail ? ' (' + detail + ')' : ''}. Check the YouTube API connection and try again.`;
     } finally {
       refreshing = false;
       refreshReview();
