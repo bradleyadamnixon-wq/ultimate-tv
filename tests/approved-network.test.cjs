@@ -63,8 +63,13 @@ const archiveDef = { id: 'vault', handle, channel: '101', name: 'Vault', mode: '
 const archiveNetwork = { ...network, parents: new Map(), programmes: new Map([['vault', archiveDef]]) };
 const vault = make(5, { matches: ['vault'], duration: 1800 });
 const archive = engine.plan(archiveNetwork, [vault], { firstDay: EPOCH, days: 3 }).channels['101'].filter(row => row.id);
-assert.deepEqual(archive.map(row => row.kind), ['archive', 'archive_repeat', 'archive_repeat']);
-assert.equal(new Set(archive.map(row => row.broadcastDate)).size, archive.length);
+assert.equal(archive[0].kind, 'archive');
+assert.equal(archive.length, 6);
+assert.ok(archive.slice(1).every(row => row.kind === 'archive_repeat'));
+for (let i = 0; i < archive.length; i += 2) {
+  assert.equal(archive[i].broadcastDate, archive[i + 1].broadcastDate);
+  assert.ok(archive[i + 1].start >= archive[i].end + 4 * 3600000);
+}
 
 const tna = creators.get('tnawrestling');
 assert.ok(tna);
