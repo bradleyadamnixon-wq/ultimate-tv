@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-9';
+  const SCHEDULE_REVISION = 'approved-network-v018-10';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -245,7 +245,9 @@ const Broadcast = (() => {
       if (row.sequence || row.kind === 'marathon' || future.has(row.id) ||
           !ApprovedNetwork.eligible(row, cutoff, false)) continue;
       const def = row.matches.map(id => network.definitions.get(id)).find(item => item?.channel === number &&
-        !item.episodeOrder && !/live|conditional|seasonal|special|sequential|fixed_archive|dynamic/.test(item.mode || '') &&
+        !item.episodeOrder && (!/live|conditional|seasonal|special|sequential|fixed_archive|dynamic/.test(item.mode || '') ||
+          number === '101' && ApprovedNetwork.isFootballHighlights(row, item.id) &&
+          Date.parse(row.publishedAt) >= UTV.at(UTV.civil(t) - 2 * DAY, 0)) &&
         !/conditional|overnight|after midnight/i.test(item.placement || '') &&
         ApprovedNetwork.supports(row, item, network));
       if (def) return { id: row.id, title: def.name };

@@ -76,6 +76,13 @@ const ApprovedNetwork = (() => {
     'nhl-classic': /\b(?:classic|rewind|from the vault)\b/
   };
 
+  const footballHighlights = new Set([
+    'skypl-highlights', 'skyfootball-efl', 'skyfootball-scotland', 'skyfootball-europe',
+    'espnnl-eredivisie', 'espnnl-kkd', 'espnuk-laliga', 'efl-standard', 'efl-extended',
+    'itv-england', 'itv-ligue1', 'uefa-ucl', 'uefa-uwcl', 'efl-round-up', 'overtime-european-review'
+  ]);
+  const isFootballHighlights = (row, id) => row.kind === 'highlight' && footballHighlights.has(id);
+
   function candidates(network, report) {
     const result = [];
     for (const source of report.creators) {
@@ -299,7 +306,7 @@ const ApprovedNetwork = (() => {
           aired(a) - aired(b) || timestamp(b.publishedAt) - timestamp(a.publishedAt) || a.id.localeCompare(b.id));
       }
 
-      function pick(q, definition, start, end, { replay = false, archive = false, marathon = false, filter = () => true } = {}) {
+      function pick(q, definition, start, end, { replay = false, archive = false, marathon = false, filter = () => true, footballFallback = false } = {}) {
         const pool = matchIndex.get(definition.id) || [];
         const track = seriesMode(definition.mode) || archive ? 'classic' : 'current';
         const ordered = seriesMode(definition.mode) || definition.id === 'jet-lag-main' ||
@@ -316,6 +323,8 @@ const ApprovedNetwork = (() => {
           if (ordered && (!run || v.sequence.position !== (cursors[definition.id + ':' + track + ':' + run] || 1))) return false;
           const dated = /dynamic|next_day|daily/.test(definition.mode || '') ||
             ['nhl-breakfast', 'espn-fc-daily'].includes(definition.id);
+          if (footballFallback) return isFootballHighlights(v, definition.id) &&
+            timestamp(v.publishedAt) >= time.at(day - 2 * DAY, 0);
           return !dated || timestamp(v.publishedAt) >= time.at(day - DAY, 0);
         });
         if (replay) return rows.sort((a, b) => (last.get(b.identity || b.id) || 0) - (last.get(a.identity || a.id) || 0))[0];
@@ -375,8 +384,11 @@ const ApprovedNetwork = (() => {
           for (const row of block.rows) {
             const video = byId.get(row.id);
             if (!allowed.has(video) || !supports(video, network.definitions.get(row.programmeId), network)) return [];
-            if (!explicit && ['101', '102'].includes(q.number) && !['archive', 'archive_repeat'].includes(row.kind) &&
-                timestamp(video.publishedAt) < time.at(day - DAY, 0)) return [];
+            if (!explicit && ['101', '102'].includes(q.number)) {
+              const football = q.number === '101' && isFootballHighlights(video, row.programmeId);
+              const dated = football || !['archive', 'archive_repeat'].includes(row.kind);
+              if (dated && timestamp(video.publishedAt) < time.at(day - (football ? 2 : 1) * DAY, 0)) return [];
+            }
             const finish = next + video.duration * 1000;
             if (next >= midnight || finish > end || conflict(video, next, finish)) return [];
             next = finish + TRANSITION;
@@ -396,10 +408,11 @@ const ApprovedNetwork = (() => {
       }
 
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
-        [...network.programmes.values()].filter(p => p.channel === number &&
+        [...network.programmes.values(), ...network.blocks.values()].filter(p => p.channel === number &&
+          (number === '101' && footballHighlights.has(p.id) || network.programmes.has(p.id) &&
           (/archive|dynamic|^flexible/.test(p.mode) && !p.premiere ||
           /^(fixed_premiere|weekly_block)$/.test(p.mode) && !p.episodeOrder &&
-            !/conditional|overnight|after midnight|spoiler/i.test(p.placement || '')))]));
+            !/conditional|overnight|after midnight|spoiler/i.test(p.placement || ''))))]));
 
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
@@ -412,9 +425,10 @@ const ApprovedNetwork = (() => {
           const marathon = /marathon/.test(def.id);
           if (marathon && !canMarathon) return [];
           const recoverySlot = /fixed_premiere|weekly_block/.test(def.mode);
-          const archive = /archive/.test(def.mode) || recoverySlot;
+          const footballFallback = q.number === '101' && footballHighlights.has(def.id);
+          const archive = /archive/.test(def.mode) || recoverySlot || footballFallback;
           const aired = v => Math.max(last.get(v.id) || 0, last.get(v.identity || v.id) || 0);
-          const v = pick(q, def, start, end, { archive, marathon, filter: item => {
+          const v = pick(q, def, start, end, { archive, marathon, footballFallback, filter: item => {
             if (recoverySlot && (item.sequence ||
                 !['episode', 'documentary', 'event replay', 'feature', 'podcast', 'compilation'].includes(item.kind) ||
                 /news|preview|reaction|highlights|daily/.test(def.id + ' ' + text(def.name)))) return false;
@@ -449,9 +463,9 @@ const ApprovedNetwork = (() => {
           const archiveRepeat = previous && start - previous < 7 * DAY;
           return [{ def, v, mode: archiveRepeat ? 'archive_repeat' : marathon ? 'marathon' : archive ? 'archive' : 'programme',
             priority: archiveRepeat ? 3 : !archive ? -1 : seriesMode(def.mode) ? 0 : marathon ? 1 : 2,
-            previous: previous || 0 }];
+            previous: previous || 0, footballPublished: footballFallback ? timestamp(v.publishedAt) : 0 }];
         }).sort((a, b) => a.priority - b.priority || a.previous - b.previous ||
-          a.def.id.localeCompare(b.def.id) || a.v.id.localeCompare(b.v.id));
+          b.footballPublished - a.footballPublished || a.def.id.localeCompare(b.def.id) || a.v.id.localeCompare(b.v.id));
         const next = selections[0];
         const rerun = (!next || next.mode === 'archive_repeat') && blockReplay(q, end);
         if (rerun && rerun.ready === q.cursor) {
@@ -583,6 +597,6 @@ const ApprovedNetwork = (() => {
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 
-  return { compile, candidates, classifyUpload, cleared, supports, duration, eligible, plan, opening, DAY };
+  return { compile, candidates, classifyUpload, cleared, supports, isFootballHighlights, duration, eligible, plan, opening, DAY };
 })();
 if (typeof module !== 'undefined') module.exports = ApprovedNetwork;
