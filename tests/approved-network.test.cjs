@@ -134,3 +134,16 @@ assert.equal(engine.eligible({ ...bootstrap, admissionCutoff: null }, sunday), f
 assert.ok(engine.plan(compiled, [bootstrap], { firstDay: sunday, days: 1 }).channels['101'].some(row =>
   row.programmeId === 'nhl-breakfast' && row.broadcastDate === '2026-11-29'));
 console.log('PASS same-day bootstrap preserves UK Midnight Lock and metadata restrictions');
+
+const reserved = { id: 'reserved', handle, channel: '101', name: 'Reserved feature', mode: 'fixed_premiere' };
+const protectedSchedule = { ...archiveNetwork,
+  definitions: new Map([['vault', archiveDef], ['reserved', reserved]]),
+  parents: new Map([['101:Mon', [edition('reserved', '14:00')]]]) };
+const reservedEdition = { ...vault, matches: ['vault', 'reserved'] };
+const spareEdition = make(9, { matches: ['reserved'], duration: 1800 });
+const withSpare = engine.plan(protectedSchedule, [reservedEdition, spareEdition], { firstDay: EPOCH, days: 1 });
+assert.equal(withSpare.ledger[0].programmeId, 'vault');
+assert.ok(withSpare.ledger.some(row => row.id === spareEdition.id && row.programmeId === 'reserved'));
+const withoutSpare = engine.plan(protectedSchedule, [reservedEdition], { firstDay: EPOCH, days: 1 });
+assert.equal(withoutSpare.ledger[0].programmeId, 'reserved');
+console.log('PASS gap filling uses surplus editions and protects the sole flagship edition');

@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-7';
+  const SCHEDULE_REVISION = 'approved-network-v018-8';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -253,6 +253,23 @@ const Broadcast = (() => {
     return null;
   }
 
+  function coverage(plan, start, end) {
+    const catalogue = [...new Map([...Object.entries(state.localClearance || {}), ...byVideo]).values()];
+    const eligible = catalogue.filter(row => ApprovedNetwork.eligible(row, start, false));
+    const clockMinutes = (rows, test) => Math.round(rows.filter(test).reduce((sum, row) =>
+      sum + Math.max(0, Math.min(row.end, end) - Math.max(row.start, start)), 0) / 60000);
+    return `<details class="panel"><summary>Schedule coverage</summary>
+      <p>${date.format(start)} · UK time · eligible catalogue on this device</p>
+      <ul>${master.channels.map(station => {
+        const number = room(station);
+        const rows = plan.channels[number];
+        const count = eligible.filter(row => row.matches.some(id => network.definitions.get(id)?.channel === number)).length;
+        const scheduled = clockMinutes(rows, row => row.id);
+        const gaps = clockMinutes(rows, row => row.kind === 'intermission');
+        return `<li><b>${number} · ${e(station.channel.name)}</b> · ${count} eligible matches · ${scheduled} min scheduled · ${gaps} min gaps</li>`;
+      }).join('')}</ul></details>`;
+  }
+
   function guide() {
     const now = Date.now();
     const p = schedule();
@@ -294,7 +311,7 @@ const Broadcast = (() => {
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
       <span>UK time</span></div>
-      <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>${diagnostics}`;
+      <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>${coverage(p, start, end)}${diagnostics}`;
   }
 
   function programmesToday(plan, t) {

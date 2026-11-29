@@ -384,9 +384,21 @@ const ApprovedNetwork = (() => {
             if (recoverySlot && (item.sequence ||
                 !['episode', 'documentary', 'event replay', 'feature', 'podcast', 'compilation'].includes(item.kind) ||
                 /news|preview|reaction|highlights|daily/.test(def.id + ' ' + text(def.name)))) return false;
-            const promised = q.entries.some(reservation => reservation.kind !== 'repeat' &&
+            const reservations = q.entries.filter(reservation => reservation.kind !== 'repeat' &&
               (item.matches.includes(reservation.id) || reservation.members.some(member => item.matches.includes(member.id))));
-            if (promised) return false;
+            if (reservations.length) {
+              const [reservation] = reservations;
+              const reserved = network.definitions.get(reservation.id);
+              if (reservations.length > 1 || network.blocks.has(reservation.id) || reservation.members.length ||
+                  !reserved || seriesMode(reserved.mode) || reserved.episodeOrder) return false;
+              const target = time.at(day, time.min(reservation.targetTime));
+              const limit = reservation.targetEnd ?
+                time.at(day, time.min(reservation.targetEnd === '00:00' ? '24:00' : reservation.targetEnd)) : q.nextOpening;
+              const substitute = pick(q, reserved, target, limit, { filter: other =>
+                !other.sequence && other.id !== item.id && (other.identity || other.id) !== (item.identity || item.id) &&
+                !last.has(other.identity || other.id) });
+              if (!substitute) return false;
+            }
             const previous = aired(item);
             if (!previous || start - previous >= 7 * DAY) return true;
             if (!archive || marathon || seriesMode(def.mode) || item.sequence) return false;
