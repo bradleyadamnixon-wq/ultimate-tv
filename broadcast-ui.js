@@ -214,6 +214,16 @@ const Broadcast = (() => {
     return row;
   }
 
+  function tickerItem(number, position, t, upcoming) {
+    if (position === 0) return { label: 'Up next', title: upcoming?.title || 'See TV Guide' };
+    const other = master.channels.filter(c => room(c) !== number)[position - 1];
+    const on = current(room(other), t);
+    return {
+      label: 'Now · ' + room(other),
+      title: on?.kind === 'ident' ? 'Station ident' : on?.title || 'Intermission'
+    };
+  }
+
   function tune(number, restart = false, transition = null) {
     if (!byNumber(number)) return;
     channel = number;
@@ -231,11 +241,13 @@ const Broadcast = (() => {
     const ident = p?.kind === 'ident';
     const upcoming = p && (p.upcoming || schedule(false, now).channels[number]
       .find(row => row.id && row.start >= p.end));
+    const firstTicker = tickerItem(number, 0, now, upcoming);
+    let tickerPosition = 0, nextTickerAt = now + 8000;
     const branding = `<div class="player-station-brand">
       <time class="station-clock" aria-label="UK time">${time.format(now)}</time>
       <button class="secondary station-controls-toggle" data-act="broadcastcontrols" aria-expanded="false">Controls</button>
-      <div class="station-ticker"><b>Up next</b><span class="station-ticker-window">
-        <span>${e(upcoming?.title || 'See TV Guide')}</span></span></div>
+      <div class="station-ticker"><b>${e(firstTicker.label)}</b><span class="station-ticker-window">
+        <span>${e(firstTicker.title)}</span></span></div>
       ${channelLogo(number)}
     </div>`;
     const screen = ident ? `<div class="station-ident">
@@ -260,9 +272,20 @@ const Broadcast = (() => {
         return;
       }
       const t = Date.now(), next = current(number, t);
-      const clock = document.getElementById('broadcast-player').querySelector('.station-clock');
+      const panel = document.getElementById('broadcast-player');
+      const clock = panel.querySelector('.station-clock');
       const minute = time.format(t);
       if (clock && clock.textContent !== minute) clock.textContent = minute;
+      const ticker = panel.querySelector('.station-ticker');
+      if (ticker && t >= nextTickerAt) {
+        tickerPosition = (tickerPosition + 1) % master.channels.length;
+        nextTickerAt = t + 8000;
+        const item = tickerItem(number, tickerPosition, t, upcoming);
+        ticker.querySelector('b').textContent = item.label;
+        const title = ticker.querySelector('.station-ticker-window > span');
+        title.textContent = item.title;
+        title.title = item.title;
+      }
       const eligible = next?.id && (next.kind === 'live' || scheduleEligible(next, t));
       if (transition && t < transition.end && eligible && next.start === transition.upcoming.start) return;
       if (JSON.stringify([next?.id, next?.start, next?.kind, Boolean(eligible)]) === key) return;

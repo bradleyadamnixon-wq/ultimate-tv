@@ -112,6 +112,8 @@ const { chromium } = require('playwright');
     assert.ok(await tuner.isHidden());
     await subscriptions.clock.setFixedTime(signOn + 15 * 60000);
     await subscriptions.waitForFunction(() => document.querySelector('.station-clock')?.textContent === '06:15');
+    await subscriptions.locator('.station-ticker').getByText('Now · 102', { exact: true }).waitFor();
+    assert.match(await subscriptions.locator('.station-ticker').innerText(), /Fictional Dutch round-up/);
 
     for (const [width, height] of [[1280, 591], [844, 390], [390, 844]]) {
       await subscriptions.setViewportSize({ width, height });
@@ -125,6 +127,7 @@ const { chromium } = require('playwright');
         };
       });
       assert.ok(geometry.picture.height >= 200);
+      if (width > height) assert.ok(geometry.picture.height >= height - 31, JSON.stringify(geometry));
       assert.ok(geometry.picture.top >= 0 && geometry.picture.right <= geometry.width + 1);
       assert.ok(geometry.logo.top >= geometry.picture.bottom - 1);
       assert.ok(geometry.logo.bottom <= geometry.height + 1, JSON.stringify(geometry));

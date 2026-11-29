@@ -292,17 +292,26 @@
 }
 :is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) #broadcast-player:has(#playerwrap)
   > :is(.modalhead, .tvremote, .broadcast-description, .broadcast-extras) { display: none; }
-@media (prefers-reduced-motion: no-preference) {
-  :is(#modalbody:fullscreen, .tvwide #modalbody) .station-ticker-window { container-type: inline-size; }
-  :is(#modalbody:fullscreen, .tvwide #modalbody) .station-ticker-window > span {
-    display: inline-block;
-    overflow: visible;
-    padding-inline-start: 100%;
-    animation: station-ticker-scroll 24s linear infinite;
-  }
-  :is(#modalbody:fullscreen, .tvwide #modalbody) .station-ticker-window:hover > span { animation-play-state: paused; }
-  @keyframes station-ticker-scroll {
-    0%, 18% { transform: translateX(-100cqw); }
-    100% { transform: translateX(-100%); }
-  }
+
+/* Keep the channel strip outside the player and give the picture the remaining viewport. */
+#modalbody:fullscreen:not(.broadcast-controls-open):has(#broadcast-player #playerwrap) { padding: 0; }
+.tvwide:has(#broadcast-player #playerwrap):not(:has(.broadcast-controls-open)) { padding: 0; }
+:is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open)
+  #broadcast-player #playerwrap > * {
+  --picture-height: min(calc(100cqh - 30px), 56.25cqw);
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .player-station-brand {
+  height: 30px;
+  padding: 0 .35rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .player-station-brand .channel-logo {
+  margin-inline-end: -.35rem;
+  min-height: 0;
+  height: 28px;
+  padding-block: .1rem;
+  font-size: .57rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody):not(.broadcast-controls-open) .player-station-brand .channel-logo strong {
+  margin-top: .08rem;
+  font-size: .75rem;
 }
