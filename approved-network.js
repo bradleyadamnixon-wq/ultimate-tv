@@ -217,13 +217,13 @@ const ApprovedNetwork = (() => {
           aired(a) - aired(b) || timestamp(b.publishedAt) - timestamp(a.publishedAt) || a.id.localeCompare(b.id));
       }
 
-      function pick(q, definition, start, end, { replay = false, archive = false, marathon = false } = {}) {
+      function pick(q, definition, start, end, { replay = false, archive = false, marathon = false, filter = () => true } = {}) {
         const pool = matchIndex.get(definition.id) || [];
         const track = seriesMode(definition.mode) || archive ? 'classic' : 'current';
         const ordered = seriesMode(definition.mode) || definition.id === 'jet-lag-main' ||
           pool.some(v => v.sequence?.track === track);
         const rows = pool.filter(v => {
-          if (!allowed.has(v) || !supports(v, definition, network) || start + v.duration * 1000 > end ||
+          if (!allowed.has(v) || !filter(v) || !supports(v, definition, network) || start + v.duration * 1000 > end ||
               conflict(v, start, start + v.duration * 1000) || (v.kind === 'marathon') !== marathon) return false;
           if (marathon && !proxy && v.marathonApproved !== true) return false;
           const prior = (byIdentity.get(v.identity || v.id) || []).filter(row => row.programmeId === definition.id &&
@@ -265,7 +265,7 @@ const ApprovedNetwork = (() => {
         record(row);
         q.cursor = end;
         q.previous = row;
-        if (mode !== 'repeat') {
+        if (mode !== 'repeat' && mode !== 'archive_repeat') {
           const track = mode === 'archive' || seriesMode(definition.mode) ? 'classic' : 'current';
           const run = sequenceKey(v, track);
           if (run) cursors[definition.id + ':' + track + ':' + run] = v.sequence.position + 1;
@@ -285,12 +285,17 @@ const ApprovedNetwork = (() => {
           const marathon = /marathon/.test(def.id);
           if (marathon && !canMarathon) return [];
           const archive = /archive/.test(def.mode);
-          const v = pick(q, def, start, end, { archive, marathon });
+          const aired = v => Math.max(last.get(v.id) || 0, last.get(v.identity || v.id) || 0);
+          const v = pick(q, def, start, end, { archive, marathon, filter: item => {
+            const previous = aired(item);
+            return !previous || start - previous >= 7 * DAY ||
+              (archive && !marathon && !seriesMode(def.mode) && !item.sequence && previous < cutoff);
+          } });
           if (!v) return [];
-          const previous = last.get(v.identity || v.id);
-          if (previous && start - previous < 7 * DAY) return [];
-          return [{ def, v, mode: marathon ? 'marathon' : archive ? 'archive' : 'programme',
-            priority: !archive ? -1 : seriesMode(def.mode) ? 0 : marathon ? 1 : 2,
+          const previous = aired(v);
+          const archiveRepeat = previous && start - previous < 7 * DAY;
+          return [{ def, v, mode: archiveRepeat ? 'archive_repeat' : marathon ? 'marathon' : archive ? 'archive' : 'programme',
+            priority: archiveRepeat ? 3 : !archive ? -1 : seriesMode(def.mode) ? 0 : marathon ? 1 : 2,
             previous: previous || 0 }];
         }).sort((a, b) => a.priority - b.priority || a.previous - b.previous ||
           a.def.id.localeCompare(b.def.id) || a.v.id.localeCompare(b.v.id));

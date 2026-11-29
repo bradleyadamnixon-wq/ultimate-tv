@@ -58,6 +58,13 @@ assert.deepEqual(engine.plan(network, [first, second, episode(1, 3), episode(2, 
 const tooLong = { ...second, duration: 9 * 3600 };
 assert.equal(engine.plan(network, [first, tooLong], { days: 1 }).ledger.length, 1);
 
+const archiveDef = { id: 'vault', handle, channel: '101', name: 'Vault', mode: 'archive' };
+const archiveNetwork = { ...network, parents: new Map(), programmes: new Map([['vault', archiveDef]]) };
+const vault = make(5, { matches: ['vault'], duration: 1800 });
+const archive = engine.plan(archiveNetwork, [vault], { days: 3 }).channels['101'].filter(row => row.id);
+assert.deepEqual(archive.map(row => row.kind), ['archive', 'archive_repeat', 'archive_repeat']);
+assert.equal(new Set(archive.map(row => row.broadcastDate)).size, archive.length);
+
 const tna = creators.get('tnawrestling');
 assert.ok(tna);
 const [marathon] = engine.candidates(compiled, { creators: [{ handle: tna.handle, channelId: tna.channelId,

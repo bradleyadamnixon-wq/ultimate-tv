@@ -1,12 +1,12 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-2';
+  const SCHEDULE_REVISION = 'approved-network-v018-3';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { programme: 'Programme', marathon: 'Marathon', full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
-    archive: 'Archive', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
+    archive: 'Archive', archive_repeat: 'Archive repeat', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
     premiere: 'Premiere', upcoming: 'Upcoming event', live: 'Confirmed live', unavailable: 'Unavailable',
     off_air: 'Off Air', repeat: 'Library repeat', filler: 'Filler', intermission: 'Intermission' };
   const defaults = { videos: {}, review: {}, sources: {}, playlists: {}, quota: {}, series: [],
@@ -267,7 +267,7 @@ const Broadcast = (() => {
     if (t - lastNow >= 60000 && !document.hidden) {
       lastNow = t;
       if (app.page() === 'TV Guide' && !joined) app.render();
-      if (app.connected() && app.autoDiscover()) discoverIncremental(t).catch(() => {});
+      if (app.connected() && app.autoDiscover()) scanReview(true);
     }
     if (!document.getElementById('broadcast-player')) joined = false;
   }
@@ -330,21 +330,30 @@ const Broadcast = (() => {
     refreshReview();
   }
 
-  async function scanReview() {
+  async function scanReview(automatic = false) {
     if (refreshing || !app.connected()) return;
+    const now = Date.now();
+    const day = UTV.civil(now);
+    if (automatic && (state.reviewScan?.completedDay === day || now - lastDiscovery < 15 * 60000)) return;
+    lastDiscovery = now;
+    const resume = automatic && state.reviewScan?.day === day ? state.reviewScan : { day, index: 0, failed: 0 };
+    state.reviewScan = resume;
     refreshing = true;
     const sources = [...network.creators.entries()];
-    let failed = 0;
     try {
-      for (let index = 0; index < sources.length; index += 3) {
+      for (let index = resume.index; index < sources.length; index += 3) {
         reviewMessage = `Checking creators ${index + 1}–${Math.min(index + 3, sources.length)} of ${sources.length}…`;
         const status = document.querySelector('#network-review [role="status"]');
         if (status) status.textContent = reviewMessage;
         const scanButton = document.querySelector('[data-broadcast="scanReview"]');
         if (scanButton) scanButton.disabled = true;
-        failed += await collectCandidates(sources.slice(index, index + 3), Date.now(), true);
+        resume.failed += await collectCandidates(sources.slice(index, index + 3), Date.now());
+        resume.index = index + 3;
+        persist();
       }
-      reviewMessage = failed ? `Scan finished. ${failed} creator playlists could not be checked.` : 'Scan finished.';
+      resume.completedDay = day;
+      persist();
+      reviewMessage = resume.failed ? `Scan finished. ${resume.failed} creator playlists could not be checked.` : 'Scan finished.';
     } catch (err) {
       reviewMessage = err.reason === 'quotaExceeded' ? 'YouTube API quota reached. Try again after it resets.' :
         'The scan stopped because YouTube could not complete a request. Check the API connection and try again.';
@@ -354,25 +363,7 @@ const Broadcast = (() => {
     }
   }
 
-  async function discoverIncremental(t) {
-    if (refreshing || t - lastDiscovery < 15 * 60000) return;
-    lastDiscovery = t;
-    const sources = [...network.creators.entries()];
-    const index = state.approvedDiscoveryIndex || 0;
-    const next = sources.slice(index, index + 3);
-    refreshing = true;
-    try {
-      await collectCandidates(next, t, false);
-      state.approvedDiscoveryIndex = (index + next.length) % sources.length;
-      persist();
-    } finally {
-      refreshing = false;
-      const scanButton = document.querySelector('[data-broadcast="scanReview"]');
-      if (scanButton) scanButton.disabled = false;
-    }
-  }
-
-  async function collectCandidates(sources, t, manual) {
+  async function collectCandidates(sources, t) {
     const ids = new Map();
     let failed = 0;
     for (const [handle, creator] of sources) {
@@ -380,7 +371,7 @@ const Broadcast = (() => {
       if (!playlistId) { failed++; continue; }
       let response;
       try {
-        response = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: manual ? 12 : 25 });
+        response = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: 12 });
       } catch (error) {
         if (error.status !== 404) throw error;
         failed++;
@@ -388,10 +379,8 @@ const Broadcast = (() => {
       }
       for (const item of response.items || []) {
         const id = item.contentDetails?.videoId;
-        const published = Date.parse(item.contentDetails?.videoPublishedAt);
-        const watermark = Date.parse(networkData.researchThrough?.[handle]);
         const approved = state.localClearance?.[id];
-        if (UTV.valid(id) && !byVideo.has(id) && (approved || manual || !(published <= watermark)) &&
+        if (UTV.valid(id) && !byVideo.has(id) &&
             (!reviewable(state.approvedIntake?.[id]) || approved && t - Date.parse(approved.verifiedAt || approved.checkedAt) > 21 * DAY)) {
           ids.set(id, creator);
         }
