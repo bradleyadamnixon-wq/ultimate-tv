@@ -88,16 +88,21 @@ test('live allocation deduplicates match identity and protects Gold', () => {
   assert.deepEqual(engine.allocateLive([{ ...main, actualEnd: START }], handles, START), {});
 });
 
-test('Sunday Sports 1 gives verified Saturday football highlights priority over newer uploads', () => {
+test('Sunday Sports 1 leads with Saturday and includes Friday before repeats', () => {
   const start = Date.UTC(2026, 10, 29, 9);
   const checked = start - 1000;
   const fit = { checked, duration: 120, kind: 'highlight', published: '2026-11-29T07:00:00Z' };
   const saturday = video(20, 'skysportsfootball', { ...fit, footballMatchDate: '2026-11-28' });
   const friday = video(21, 'theEFL', { ...fit, published: '2026-11-29T08:00:00Z', footballMatchDate: '2026-11-27' });
   const unreviewed = video(22, 'skysportspremierleague', { ...fit, approved: false, footballMatchDate: '2026-11-28' });
-  const plan = engine.plan(master, [friday, saturday, unreviewed], [], start, checked);
+  const config = structuredClone(master);
+  for (const channel of config.channels.slice(1)) {
+    for (const block of channel.week.Sun) block.enabled = false;
+  }
+  const plan = engine.plan(config, [friday, saturday, unreviewed], [], start, checked);
   const rows = plan.channels['101'];
   assert.equal(rows[0].id, saturday.id);
+  assert.equal(rows[1].id, friday.id);
   assert.ok(rows.every(row => row.id !== unreviewed.id));
   const sunday = rows.filter(row => row.id === saturday.id && engine.civil(row.start) === engine.civil(start));
   assert.ok(sunday.length >= 2);

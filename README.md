@@ -10,7 +10,7 @@ Ultimate TV is a static GitHub Pages PWA. The TV Guide schedules eight channels 
 4. For continuing series, load the official playlist and save the reviewed episode IDs in verified broadcast order for each season. Use the same series title for succeeding seasons. Select that series in Programme Director to dedicate a block to it. Episodes follow broadcast order and eligible aired episodes appear under **Verified series and catch-up**.
 5. Use **Schedule Simulator** to check coverage. The fictional fixture option never enters the active schedule. Use **Programme Director** to edit and validate each day's blocks or import, export and reset programming.
 
-On Sundays from the 09:00 block through Weekend Sports Review, Overtime Sports 1 prioritises reviewed Saturday football highlights. Set **Football match date** while reviewing each highlight. The original block selection covers shortages, and confirmed live events can still take over. A highlight can repeat after three hours.
+On Sundays from the 09:00 block through Weekend Sports Review, Overtime Sports 1 prioritises reviewed Friday and Saturday football highlights. Saturday leads and fresh Friday highlights come before repeats. Set **Football match date** while reviewing each highlight. The original block selection covers shortages, and confirmed live events can still take over. A highlight can repeat after three hours.
 
 The initial catalogue is empty. Until actual videos have been individually reviewed, the network displays scheduled blocks and intermissions. Approved sports events require current YouTube confirmation of a live start, public UK embeddability and a manual live classification. YouTube retains final control over playback and access.
 

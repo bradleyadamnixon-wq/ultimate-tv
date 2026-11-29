@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 2;
+  const SCHEDULE_REVISION = 3;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
@@ -272,7 +272,7 @@ const Broadcast = (() => {
         ${aliases.length ? '<p>Matching titles from other creators: ' + e(aliases.map(row => '@' + row.handle).join(', ')) + '</p>' : ''}
         ${input('Spoiler embargo episode ID', 'afterEpisode', editing.afterEpisode || '')}
         ${input('Football match date (for highlights)', 'footballMatchDate', editing.footballMatchDate || '', 'date')}
-        <p>Use the verified match date in UK time. Sunday’s Overtime Sports 1 prioritises Saturday match highlights.</p>
+        <p>Use the verified match date in UK time. Sunday’s Overtime Sports 1 prioritises Saturday and Friday match highlights.</p>
         ${input('Live priority (0–100)', 'priority', editing.priority || 0, 'number')}
         <label><input name="approved" type="checkbox" ${editing.approved ? 'checked' : ''}> Individually reviewed and suitable for broadcast</label>
         <button type="submit">Save review</button></form>` : ''}
