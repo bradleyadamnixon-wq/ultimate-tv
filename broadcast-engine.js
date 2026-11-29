@@ -116,11 +116,11 @@ const UTV = (() => {
       throw Error("Invalid creator count or pool");
     return { channels: seen.size, creators: handles.size, blocks: count };
   }
-  function eligible(v, asof) {
+  function eligible(v, asof, subscriptionMode = false) {
     return (
       v &&
       valid(v.id) &&
-      v.approved === true &&
+      (v.approved === true || (subscriptionMode && v.approved !== false && v.subscription === true)) &&
       v.public === true &&
       v.embeddable === true &&
       v.gb === true &&
@@ -201,7 +201,7 @@ const UTV = (() => {
     let canonical = new Set(),
       seenIds = new Set();
     for (const x of vs) {
-      if (!eligible(x, asof) || seenIds.has(x.id)) continue;
+      if (!eligible(x, asof, options.subscriptionMode) || seenIds.has(x.id)) continue;
       seenIds.add(x.id);
       let h = H(x.handle);
       if (!byH.has(h)) byH.set(h, []);
@@ -249,7 +249,7 @@ const UTV = (() => {
         }
     }
     const flagship = m.channels.find(channel => channel.channel.number === "101");
-    function choose(q, filler, sharedFallback = false) {
+    function choose(q, filler, sharedFallback = false, libraryFallback = false) {
       let { c, b, n, t, z } = q,
         items = [];
       if (b.enabled === false || b.mode === "off_air") return;
@@ -264,7 +264,8 @@ const UTV = (() => {
       const reserved = !options.dailySports && flagship.week[dow(today)].find(block => block.mode === "matchday_review" &&
         block.enabled !== false && t < at(today, min(block.end)));
       const reservedHandles = new Set(reserved?.handles?.map(H));
-      const handles = filler ? c.rules.fillerHandles : sharedFallback
+      const handles = libraryFallback && !daily ? c.creators.map(creator => creator.handle) :
+        filler ? c.rules.fillerHandles : sharedFallback
         ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles : b.handles;
       const assigned = new Set(handles.map(H));
       const pool = sundayFootball && !filler
@@ -299,12 +300,16 @@ const UTV = (() => {
             if (!dep || dep.i >= cursors.get(dep.key) ||
               (intervals.get(v.afterEpisode) || []).some(([x, y]) => x <= t && y > t)) continue;
           }
+          let repeat = false;
           if (daily) {
             const archived = v.kind === "archive";
             const previousDay = civil(Date.parse(v.published)) === today - D;
             const aaa = H(v.handle) === "wwe" && v.kind === "full" && v.aaaReplay;
             if (b.mode === "aaa_replay" ? !aaa && !archived : (aaa && dow(today) === "Mon")) continue;
-            if (!archived && !previousDay) continue;
+            if (!archived && !previousDay) {
+              if (!libraryFallback || b.mode === "aaa_replay" || civil(Date.parse(v.published)) >= today) continue;
+              repeat = true;
+            }
             if (n === "102" && v.sportsFlagship && !archived) continue;
           }
           const reviewContent = ["highlight", "analysis"].includes(v.kind) &&
@@ -316,7 +321,7 @@ const UTV = (() => {
           const previous = last.get(k);
           if (daily && v.kind === "archive" && dailyArchives.has(n + ":" + today + ":" + k)) continue;
           if ((!daily || v.kind !== "archive") && previous !== undefined && civil(previous) === today && b.mode !== "catchup" &&
-              (!weekendPriority || t - previous < 3 * 3600000)) continue;
+              (!(weekendPriority || libraryFallback) || t - previous < 3 * 3600000)) continue;
           if (filler) {
             if (
               a ||
@@ -328,7 +333,7 @@ const UTV = (() => {
               continue;
           } else {
             if (
-              v.duration < (weekendPriority ? Math.min(30, b.minDurationSeconds) : b.minDurationSeconds) ||
+              v.duration < (libraryFallback ? 30 : weekendPriority ? Math.min(30, b.minDurationSeconds) : b.minDurationSeconds) ||
               (b.mode === "clip_block" &&
                 !["clip", "highlight"].includes(v.kind))
             )
@@ -358,7 +363,7 @@ const UTV = (() => {
               continue;
             if (b.mode === "catchup" && !last.has(k)) continue;
           }
-          items.push({ v, k, a, l: last.get(k) || 0, end, weekendPriority });
+          items.push({ v, k, a, l: last.get(k) || 0, end, weekendPriority, repeat });
         }
       }
       let recent = matchdayReview || [
@@ -369,7 +374,7 @@ const UTV = (() => {
       ].includes(b.mode);
       items.sort(
         (a, b) =>
-          (daily ? Number(a.v.kind === "archive") - Number(b.v.kind === "archive") ||
+          (daily ? Number(a.repeat) - Number(b.repeat) || Number(a.v.kind === "archive") - Number(b.v.kind === "archive") ||
             sportsRank(b.v, n) - sportsRank(a.v, n) : 0) ||
           (matchdayReview ? Number(b.v.kind === "highlight") - Number(a.v.kind === "highlight") : 0) ||
           Number(Boolean(b.weekendPriority)) - Number(Boolean(a.weekendPriority)) ||
@@ -399,6 +404,7 @@ const UTV = (() => {
         f = false;
       if (!v && !q.b.protected && (q.n === "101" || q.n === "102") &&
           q.b.mode === "event_or_catchup") v = choose(q, false, true);
+      if (!v && options.subscriptionMode && !q.b.protected) v = choose(q, false, false, true);
       if (!v) {
         v = choose(q, true);
         f = true;
@@ -412,7 +418,7 @@ const UTV = (() => {
             start: q.t,
             end: v.end,
             block: q.b.name,
-            kind: f ? "filler" : v.v.kind,
+            kind: f ? "filler" : v.repeat ? "repeat" : v.v.kind,
             protected: q.b.protected,
             catchup: q.b.mode === "catchup",
             synthetic: !!v.v.synthetic,

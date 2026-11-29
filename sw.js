@@ -1,4 +1,4 @@
-const CACHE = 'ultimate-tv-shell-v2.0-catalogue-intake';
+const CACHE = 'ultimate-tv-shell-v2.0-subscription-guide';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
@@ -9,7 +9,7 @@ const SHELL = [
 const urls = new Set(SHELL);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' }))))
     .then(() => self.skipWaiting()));
 });
 

@@ -1,13 +1,13 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 5;
+  const SCHEDULE_REVISION = 6;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
     archive: 'Archive', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
     premiere: 'Premiere', upcoming: 'Upcoming event', live: 'Confirmed live', unavailable: 'Unavailable',
-    off_air: 'Off Air', filler: 'Filler', intermission: 'Intermission' };
+    off_air: 'Off Air', repeat: 'Library repeat', filler: 'Filler', intermission: 'Intermission' };
   const defaults = { videos: {}, review: {}, sources: {}, playlists: {}, quota: {}, series: [],
     config: null, schedule: null, ledger: [], aired: {}, reminders: [] };
   let state;
@@ -112,6 +112,20 @@ const Broadcast = (() => {
     persist();
   }
 
+  function scheduledVideo(row, subscription) {
+    if (!row) return null;
+    const handle = UTV.H(row.handle);
+    const unreviewed = subscription && row.approved === undefined;
+    const archive = unreviewed && ['wwevault', 'wcw'].includes(handle);
+    const aaa = unreviewed && handle === 'wwe' && /^full episode:\s*lucha libre aaa\b/i.test(row.title);
+    return { ...row, subscription, kind: archive ? 'archive' : aaa ? 'full' : row.kind, aaaReplay: aaa || row.aaaReplay };
+  }
+
+  function scheduledVideos() {
+    const active = new Set((app.activeHandles?.() || []).map(UTV.H));
+    return catalogue.list().map(row => scheduledVideo(row, active.has(UTV.H(row.handle))));
+  }
+
   function schedule(rebuild = false, t = Date.now(), { rebuildSports = false, preserveOnAir = false } = {}) {
     const old = state.schedule;
     rebuild ||= Boolean(old && old.revision !== SCHEDULE_REVISION);
@@ -125,7 +139,7 @@ const Broadcast = (() => {
       const rows = old?.channels[n] || [];
       for (const p of rows) {
         if (p.end <= t && p.id) {
-          if (!p.interrupted && !p.catchup && UTV.eligible(entry(p.id), t)) state.aired[p.id] = true;
+          if (!p.interrupted && !p.catchup && scheduleEligible(p, t)) state.aired[p.id] = true;
           if (p.end > t - 7 * DAY) ledger.set(n + ':' + p.start, { ...p, channel: n });
         }
       }
@@ -133,8 +147,8 @@ const Broadcast = (() => {
         if (p.end <= t) return false;
         if (UTV.dailyChannel(n)) return old?.revision === SCHEDULE_REVISION && old.day === today &&
           p.start < tomorrow && ((!rebuildSports && state.dailyBuilt === today) ||
-            (preserveOnAir && p.start <= t && p.id && UTV.eligible(entry(p.id), t)));
-        return !rebuild || (p.start <= t && p.id && UTV.eligible(entry(p.id), t));
+            (preserveOnAir && p.start <= t && p.id && scheduleEligible(p, t)));
+        return !rebuild || (p.start <= t && p.id && scheduleEligible(p, t));
       });
       starts[n] = preserved[n].at(-1)?.end || t;
     }
@@ -145,8 +159,8 @@ const Broadcast = (() => {
       return [s.key, next < 0 ? s.ids.length : next];
     }));
     const start = Math.min(...Object.values(starts));
-    const next = UTV.plan(master, catalogue.list(), state.series, start, t, prior,
-      { finish: finishAt(t), starts, cursors, history: app.history(), dailySports: true });
+    const next = UTV.plan(master, scheduledVideos(), state.series, start, t, prior,
+      { finish: finishAt(t), starts, cursors, history: app.history(), dailySports: true, subscriptionMode: true });
     for (const n of Object.keys(preserved)) next.channels[n] = [...preserved[n], ...next.channels[n]];
     next.start = Math.min(t, ...Object.values(preserved).filter(rows => rows.length).map(rows => rows[0].start));
     next.revision = SCHEDULE_REVISION;
@@ -166,8 +180,9 @@ const Broadcast = (() => {
   }
 
   function scheduleEligible(p, t) {
-    const video = entry(p.id);
-    if (!UTV.eligible(video, t)) return false;
+    const row = entry(p.id);
+    const video = scheduledVideo(row, row && app.sourceActive?.(row.handle));
+    if (!UTV.eligible(video, t, true)) return false;
     if (video.afterEpisode && !finished(video.afterEpisode, t)) return false;
     const series = state.series.find(s => s.ids.includes(p.id));
     return !series || series.ids.slice(0, series.ids.indexOf(p.id)).every(id => finished(id, t));
@@ -234,22 +249,22 @@ const Broadcast = (() => {
       const progress = on && Number.isFinite(on.end) ?
         `<progress max="${on.end - on.start}" value="${now - on.start}" aria-label="Current programme progress"></progress>` : '';
       return `<article class="panel"><h2>${e(n + ' · ' + c.channel.name)}</h2>
-        <p><b>On Now</b> ${e(on?.title || 'Intermission')} · ${e(on?.block || '')}
-        ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}
+        <div class="broadcast-on-now"><p><b>On Now</b> ${e(on?.title || 'Intermission')} · ${e(on?.block || '')}
+        ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}</div>
         <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at 06:00 UK time' : on?.kind === 'updating' ? 'Lineup pending' : upcoming?.title || 'Intermission')}</p>
         ${button('tune', 'Tune in', n)}</article>`;
     });
     const hasProgrammes = Object.values(p.channels).some(rows => rows.some(row => row.id && row.end > now));
-    const setup = !hasProgrammes ? `<section class="panel"><h2>Set up your scheduled channels</h2>
-      <p>Refresh adds public videos to Programme Catalogue for individual review. Approve programmes there, then select Update today’s sports guide. You can watch synced videos in My channels while you set up the schedule.</p>
-      <div class="toolbar">${button('catalogue', 'Review programmes')} ${button('legacy', 'My channels')}</div></section>` : '';
+    const setup = !hasProgrammes ? `<section class="panel"><h2>Fill your TV Guide</h2>
+      <p>Import your subscriptions in Sources, then tap Refresh to build the guide from playable uploads.</p>
+      <div class="toolbar"><button data-act="go" data-id="Sources">Sources</button> ${button('legacy', 'My channels')}</div></section>` : '';
     const rows = p.channels[channel].filter(row => row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
       <strong>${e(row.title)}</strong> · ${e(row.block)}
       ${row.id ? ' · ' + e([labels[row.kind], row.episode].filter(Boolean).join(' · ')) : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
         'Remove reminder' : 'Remind me', channel + ':' + row.start) : ''}</li>`).join('');
-    return `<h1>TV Guide</h1>${state.dailyBuilt === UTV.civil(now) && state.dailyNotice ? `<p role="status">${e(state.dailyNotice)} ${button('retrySports', 'Retry sports update')}</p>` : ''}${setup}<div class="broadcast-grid">${lines.join('')}</div>
+    return `<h1>TV Guide</h1>${state.dailyBuilt === UTV.civil(now) && state.dailyNotice ? `<p role="status">${e(state.dailyNotice)} ${button('retrySports', 'Retry sports update')}</p>` : ''}${setup}<div class="broadcast-grid broadcast-channel-list">${lines.join('')}</div>
       <h2>Seven-day guide</h2><div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
@@ -360,7 +375,7 @@ const Broadcast = (() => {
 
   function simulate() {
     const t = Date.now();
-    const rows = simulationFixture ? fixtures(t) : catalogue.list();
+    const rows = simulationFixture ? fixtures(t) : scheduledVideos();
     const start = UTV.at(UTV.civil(t), 0);
     const events = simulationFixture ? rows.slice(0, 3).map((r, i) => ({
       ...r, kind: 'live', state: 'live', actualStart: t - 1000, priority: 3 - i
@@ -370,7 +385,7 @@ const Broadcast = (() => {
       const next = s.ids.findIndex(id => !finished(id, t));
       return [s.key, next < 0 ? s.ids.length : next];
     }));
-    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors, dailySports: true });
+    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors, dailySports: true, subscriptionMode: true });
     const byTime = Object.values(plan.channels).flat().filter(row => row.id).sort((a, b) => a.start - b.start);
     const invalid = series.filter(s => {
       let expected = cursors[s.key];
@@ -660,9 +675,11 @@ const Broadcast = (() => {
     }
   }
 
-  function importCached() {
+  function importCached(refreshGuide = false) {
     if (!master || !app.cachedVideos) return 0;
-    return catalogue.importCached(app.cachedVideos(), new Set(creators().map(c => UTV.H(c.handle))));
+    const added = catalogue.importCached(app.cachedVideos(), new Set(creators().map(c => UTV.H(c.handle))));
+    if (added && refreshGuide && !updating(Date.now())) publishSports(Date.now());
+    return added;
   }
 
   async function init(bridge) {

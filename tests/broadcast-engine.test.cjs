@@ -165,3 +165,23 @@ test('closedown ends at 06:00 London time over both clock changes', () => {
     }
   }
 });
+
+test('subscription mode schedules playable imports and labels older sports fallback as a repeat', () => {
+  const start = START + 6 * 3600000;
+  const subscribed = { approved: undefined, subscription: true };
+  const flags = { dailySports: true, subscriptionMode: true };
+  const newest = video(91, 'skysportsfootball', { ...subscribed, published: '2026-11-29T19:00:00Z' });
+  const dutch = video(92, 'ESPNnl', { ...subscribed, published: '2026-11-29T19:00:00Z' });
+  const older = video(93, 'nhl', { ...subscribed, published: '2026-11-27T19:00:00Z' });
+  const rejected = video(94, 'ESPNnl', { ...subscribed, approved: false });
+  const today = video(95, 'nhl', { ...subscribed, published: '2026-11-30T01:00:00Z' });
+  const plan = engine.plan(master, [newest, dutch, older, rejected, today], [], start, start, [], flags);
+  assert.equal(plan.channels['101'][0].id, newest.id);
+  assert.equal(plan.channels['102'][0].id, dutch.id);
+  const todaySports = [...plan.channels['101'], ...plan.channels['102']].filter(row => row.start < START + DAY);
+  assert.ok(todaySports.some(row => row.id === older.id && row.kind === 'repeat'));
+  assert.ok(!todaySports.some(row => [rejected.id, today.id].includes(row.id)));
+  assert.ok(!engine.eligible(newest, start));
+  assert.ok(!engine.eligible({ ...newest, gb: false }, start, true));
+  assert.deepEqual(engine.audit(plan).errors, []);
+});

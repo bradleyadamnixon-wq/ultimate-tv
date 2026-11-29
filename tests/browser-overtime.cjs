@@ -65,6 +65,34 @@ const { chromium } = require('playwright');
     await page.getByText('On Now Fictional headline package', { exact: false }).first().waitFor();
     assert.deepEqual(errors, []);
     console.log('PASS closedown, Gold shortcut, update screen, failed API fallback, persisted lineup and reviewed sports republish');
+
+    const subscriptions = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await subscriptions.clock.setFixedTime(signOn + 60000);
+    await subscriptions.addInitScript(() => {
+      if (window !== window.top || localStorage.getItem('ultimate-tv-v1')) return;
+      const clips = [
+        ['TEST0000111', 'skysportsfootball', 'Fictional Championship package', 'UCabcdefghijklmnopqrstuv'],
+        ['TEST0000112', 'ESPNnl', 'Fictional Dutch round-up', 'UCbcdefghijklmnopqrstuvw']
+      ];
+      const sources = clips.map(([, handle]) => ({ handle, name: handle, category: 'Football', status: 'standard' }));
+      const resolved = Object.fromEntries(clips.map(([, handle, , id]) =>
+        [handle, { id, checked: Date.now() }]));
+      const video = Object.fromEntries(clips.map(([id, handle, title]) => [id, {
+        id, handle, title, checked: Date.now(), published: '2026-11-29T21:00:00Z',
+        duration: 900, embeddable: true, source: 'api', state: 'none'
+      }]));
+      localStorage.setItem('ultimate-tv-v1', JSON.stringify({ sources, resolved, video }));
+    });
+    await subscriptions.goto(process.env.ULTIMATE_TV_TEST_URL || 'http://127.0.0.1:8765/');
+    await subscriptions.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
+    const channelList = subscriptions.locator('.broadcast-channel-list');
+    await channelList.getByText('On Now Fictional Championship package', { exact: false }).waitFor();
+    await channelList.getByText('On Now Fictional Dutch round-up', { exact: false }).waitFor();
+    await subscriptions.route('https://www.youtube.com/**', route => route.fulfill({ body: '' }));
+    await channelList.locator('[data-value="101"]').click();
+    assert.match(await subscriptions.locator('#broadcast-player iframe').getAttribute('src'), /TEST0000111/);
+    console.log('PASS active subscriptions populate both sports rows and tune into the correct video');
+
   } finally {
     await browser.close();
   }
