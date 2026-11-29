@@ -37,7 +37,7 @@ Current automatic discovery uses low-cost official upload playlists after the fi
 | Guide, channel switching, Director validation and Simulator isolation | Passed in Chromium. |
 | Portrait, landscape and desktop widths | Passed in Chromium responsive viewport checks. Physical Android verification is pending. |
 | Catalogue, playlist and player wiring | Passed in Chromium with mocked official API and IFrame responses. Verified per-request unit accounting, independent approval, playlist positions, series registration and embed creation. |
-| PWA offline shell | Passed in Chromium after service worker activation. Android install and updating an installed production copy are pending. |
+| PWA offline shell | Passed in Chromium after service worker activation, including a same-origin v1.8 upgrade and offline guide at a GitHub Pages-style subpath. Physical Android install and updating an installed production copy are pending. |
 | Real YouTube playback and authenticated quota | Pending. The workspace proxy rejected the real YouTube IFrame API request with HTTP 403, and test credentials were unavailable. |
 | Individually reviewed real schedules | Pending. The master and Lab supply timetables, research and prototypes. They do not supply a reviewed real-video catalogue for all eight channels. |
 
