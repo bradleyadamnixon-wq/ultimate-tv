@@ -169,3 +169,20 @@ assert.equal(tightPlan.ledger.some(row => row.kind === 'block_rerun' && row.star
 assert.ok(tightPlan.unavailable.some(row => row.id === scheduledBlock.id));
 assert.ok(tightPlan.ledger.some(row => row.kind === 'block_rerun' && row.start > EPOCH + 14 * 3600000));
 console.log('PASS block reruns preserve lineup, idents, scheduling windows and progression');
+
+const league = compiled.definitions.get('skypl-highlights');
+const leagueSource = creators.get(league.handle);
+const football = (suffix, publishedAt) => make(suffix, {
+  matches: [league.id], kind: 'highlight', handle: league.handle, channelId: leagueSource.channelId,
+  publishedAt, checkedAt: sundayCheck, approvedAt: sundayCheck, clearance: 'programme-rule', admissionCutoff: sunday
+});
+const fridayMatch = football(5, '2026-11-27T21:00:00Z');
+const saturdayMatch = football(9, '2026-11-28T22:00:00Z');
+const sundayPlan = engine.plan(compiled, [
+  fridayMatch, saturdayMatch, football(7, '2026-11-29T00:00:00Z'), football(8, '2026-11-26T22:00:00Z')
+], { firstDay: sunday, days: 1 });
+const matchAirings = sundayPlan.channels['101'].filter(row => row.id);
+assert.deepEqual(matchAirings.slice(0, 2).map(row => row.id), [saturdayMatch.id, fridayMatch.id]);
+assert.ok(matchAirings.some(row => row.id === fridayMatch.id && row.catchup));
+assert.ok(matchAirings.every(row => [fridayMatch.id, saturdayMatch.id].includes(row.id)));
+console.log('PASS Sports 1 uses Saturday and Friday highlights in its Sunday gaps without bypassing Midnight Lock');
