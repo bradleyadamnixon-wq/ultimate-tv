@@ -239,17 +239,21 @@ const Broadcast = (() => {
         <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at 06:00 UK time' : on?.kind === 'updating' ? 'Lineup pending' : upcoming?.title || 'Intermission')}</p>
         ${button('tune', 'Tune in', n)}</article>`;
     });
+    const hasProgrammes = Object.values(p.channels).some(rows => rows.some(row => row.id && row.end > now));
+    const setup = !hasProgrammes ? `<section class="panel"><h2>Set up your scheduled channels</h2>
+      <p>Refresh adds public videos to Programme Catalogue for individual review. Approve programmes there, then select Update today’s sports guide. You can watch synced videos in My channels while you set up the schedule.</p>
+      <div class="toolbar">${button('catalogue', 'Review programmes')} ${button('legacy', 'My channels')}</div></section>` : '';
     const rows = p.channels[channel].filter(row => row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
       <strong>${e(row.title)}</strong> · ${e(row.block)}
       ${row.id ? ' · ' + e([labels[row.kind], row.episode].filter(Boolean).join(' · ')) : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
         'Remove reminder' : 'Remind me', channel + ':' + row.start) : ''}</li>`).join('');
-    return `<h1>TV Guide</h1>${state.dailyBuilt === UTV.civil(now) && state.dailyNotice ? `<p role="status">${e(state.dailyNotice)} ${button('retrySports', 'Retry sports update')}</p>` : ''}<div class="broadcast-grid">${lines.join('')}</div>
+    return `<h1>TV Guide</h1>${state.dailyBuilt === UTV.civil(now) && state.dailyNotice ? `<p role="status">${e(state.dailyNotice)} ${button('retrySports', 'Retry sports update')}</p>` : ''}${setup}<div class="broadcast-grid">${lines.join('')}</div>
       <h2>Seven-day guide</h2><div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
-      <span>UK time</span>${button('legacy', 'My channels')}</div>
+      <span>UK time</span>${hasProgrammes ? button('legacy', 'My channels') : ''}</div>
       <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>`;
   }
 
@@ -526,6 +530,7 @@ const Broadcast = (() => {
           publishSports(Date.now());
           app.notice('Today’s remaining sports schedule was updated from the reviewed catalogue.');
           break;
+        case 'catalogue': app.go('Programme Catalogue'); return;
         case 'legacy': app.go('My Channels'); return;
         case 'tune': tune(id); return;
         case 'restart': tune(id, true); return;
@@ -655,6 +660,11 @@ const Broadcast = (() => {
     }
   }
 
+  function importCached() {
+    if (!master || !app.cachedVideos) return 0;
+    return catalogue.importCached(app.cachedVideos(), new Set(creators().map(c => UTV.H(c.handle))));
+  }
+
   async function init(bridge) {
     app = bridge;
     catalogue = ProgrammeCatalogue.connect(state, persist, app.request, app.duration, app.connected);
@@ -671,6 +681,7 @@ const Broadcast = (() => {
         try { validate(state.config); master = state.config; }
         catch (error) { app.notice('Using the master timetable. Saved edits could not be loaded. ' + error.message); }
       }
+      importCached();
       schedule();
       tick();
       setInterval(tick, 15000);
@@ -685,5 +696,5 @@ const Broadcast = (() => {
     return '<h2>Reviewed broadcast programmes</h2><ul class="broadcast-guide">' +
       rows.map(row => '<li>' + button('ondemand', row.title, row.id) + '</li>').join('') + '</ul>';
   }
-  return { init, render, library };
+  return { init, render, library, importCached };
 })();

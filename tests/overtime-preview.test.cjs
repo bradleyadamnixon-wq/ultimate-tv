@@ -45,7 +45,10 @@ test('preview closes down, displays a pending update, then keeps the daily lineu
     const ui = vm.runInContext('Broadcast', context);
     const init = ui.init({
       escape: value => String(value ?? ''), history: () => ({}), page: () => 'TV Guide',
-      render() {}, notice() {}, connected: () => connected, request: () => pendingRequest,
+      render() {}, notice() {},
+      cachedVideos: () => [{ ...archive, id: 'TEST0000081', source: 'api',
+        channelId: 'UCabcdefghijklmnopqrstuv', title: 'Fictional imported candidate' }],
+      connected: () => connected, request: () => pendingRequest,
       play: programme => { play = programme; }
     });
     return {
@@ -59,6 +62,10 @@ test('preview closes down, displays a pending update, then keeps the daily lineu
   };
   const preview = makePreview(true);
   await preview.init;
+  const imported = JSON.parse(storage.get(key));
+  assert.equal(imported.videos.TEST0000081.title, 'Fictional imported candidate');
+  assert.equal(imported.review.TEST0000081, undefined);
+  assert.ok(!Object.values(imported.schedule.channels).flat().some(row => row.id === 'TEST0000081'));
   await preview.tune('101');
   assert.match(play.screen, /OFF AIR/);
   assert.match(play.screen, /Watch Overtime Gold/);

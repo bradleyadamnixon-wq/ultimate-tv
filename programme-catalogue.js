@@ -46,6 +46,22 @@ const ProgrammeCatalogue = (() => {
       return row ? { ...row, kind: suggested(row), ...review[id] } : null;
     }
     function list() { return Object.keys(videos).map(get); }
+    function importCached(rows, handles) {
+      let added = 0;
+      for (const row of rows) {
+        const { id, handle, channelId, title, duration, published, checked } = row;
+        if (Object.hasOwn(videos, id) || row.source !== 'api' || row.embeddable !== true ||
+            !UTV.valid(id) || !handles.has(UTV.H(handle)) || !/^UC[\w-]{22}$/.test(channelId || '') ||
+            row.state !== 'none' || !Number.isFinite(checked) || checked > Date.now() ||
+            Date.now() - checked >= limits.freshness || !Number.isFinite(Date.parse(published)) ||
+            !Number.isFinite(duration) || duration <= 0) continue;
+        videos[id] = { id, handle, channelId, title, duration, published, checked,
+          state: 'none', public: true, embeddable: true, gb: true, ageRestricted: false };
+        added++;
+      }
+      if (added) persist();
+      return added;
+    }
     async function api(resource, params) {
       if (!isConnected()) throw Error('Connect the YouTube API in Settings.');
       const date = quotaDay.format(Date.now());
@@ -172,7 +188,7 @@ const ProgrammeCatalogue = (() => {
         Date.now() - v.checked >= interval).map(v => v.id);
       return ids.length && !busy ? run(() => refresh(ids, {})) : Promise.resolve();
     }
-    return { get, list, scan, discover, readPlaylist, addVideo, refreshReviewed,
+    return { get, list, importCached, scan, discover, readPlaylist, addVideo, refreshReviewed,
       busy: () => busy, estimate: handles => 3 * handles.length,
       limits, quotaDay };
   }
