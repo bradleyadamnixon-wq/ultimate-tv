@@ -175,7 +175,11 @@ const UTV = (() => {
       if (!a.verified || !a.ids.length || canonical.has(a.key)) continue;
       canonical.add(a.key);
       cursors.set(a.key, options.cursors?.[a.key] || 0);
-      a.ids.forEach((id, i) => member.set(id, { key: a.key, i }));
+      const episodeLabels = new Map(Object.entries(a.seasons || {}).flatMap(([season, ids]) =>
+        ids.map((id, i) => [id, `Season ${season}, episode ${i + 1}`])));
+      a.ids.forEach((id, i) => member.set(id, {
+        key: a.key, i, label: episodeLabels.get(id) || `Episode ${i + 1}`
+      }));
     }
     const identity = (v) => v.identity || v.id;
     function record(p) {
@@ -337,7 +341,7 @@ const UTV = (() => {
             protected: q.b.protected,
             catchup: q.b.mode === "catchup",
             synthetic: !!v.v.synthetic,
-            episode: v.a ? `Episode ${v.a.i + 1}` : null,
+            episode: v.a?.label || null,
           }
         : {
             id: null,

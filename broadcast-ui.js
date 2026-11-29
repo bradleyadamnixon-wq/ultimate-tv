@@ -294,8 +294,23 @@ const Broadcast = (() => {
     const events = simulationFixture ? rows.slice(0, 3).map((r, i) => ({
       ...r, kind: 'live', state: 'live', actualStart: t - 1000, priority: 3 - i
     })) : rows;
-    simulation = { ...UTV.plan(master, rows, simulationFixture ? [] : state.series, start, t, [],
-      { history: app.history() }), events: liveEvents(t, events) };
+    const series = simulationFixture ? [] : state.series;
+    const cursors = Object.fromEntries(series.map(s => {
+      const next = s.ids.findIndex(id => !finished(id, t));
+      return [s.key, next < 0 ? s.ids.length : next];
+    }));
+    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors });
+    const byTime = Object.values(plan.channels).flat().filter(row => row.id).sort((a, b) => a.start - b.start);
+    const invalid = series.filter(s => {
+      let expected = cursors[s.key];
+      return byTime.some(row => {
+        const index = s.ids.indexOf(row.id);
+        if (index < 0) return false;
+        if (row.catchup) return index >= expected;
+        return index !== expected++;
+      });
+    });
+    simulation = { ...plan, seriesErrors: invalid.map(s => s.title), events: liveEvents(t, events) };
   }
 
   function simulator() {
@@ -315,6 +330,7 @@ const Broadcast = (() => {
         ${scheduled.length - new Set(scheduled.map(x => x.identity)).size} repeated airings ·
         ${gaps.length} intermissions · ${hours(gaps)} hours of content shortages</p>
         <p>${audit.errors.length ? e(audit.errors.join(' · ')) : 'No timetable gaps, overlaps or simultaneous duplicates.'}</p>
+        <p>${p.seriesErrors.length ? 'Series-order errors: ' + e(p.seriesErrors.join(', ')) : 'No series-order violations.'}</p>
         <p>Verified series progress: ${e(Object.entries(p.seriesCursors).map(([key,n]) => (state.series.find(s => s.key === key)?.title || key) + ' ' + n).join(' · ') || 'No verified series staged')}</p>
         <p>Live allocation: ${e(Object.entries(p.events).map(([n, v]) => n + ' · ' + v.title).join(' / ') || 'No confirmed eligible live events')}</p>
         ${Object.entries(p.channels).filter(([n]) => simulationChannel === 'all' || simulationChannel === n)
