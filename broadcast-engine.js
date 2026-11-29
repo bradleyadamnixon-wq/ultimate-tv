@@ -213,9 +213,16 @@ const UTV = (() => {
       let { c, b, n, t, z } = q,
         items = [];
       if (b.enabled === false) return;
+      const today = civil(t);
+      const sundayFootball = n === "101" && dow(today) === "Sun" && !b.protected &&
+        min(b.start) >= 540 && min(b.start) < 1380 && !b.seriesKey;
+      const saturday = new Date(today - D).toISOString().slice(0, 10);
       const handles = filler ? c.rules.fillerHandles : sharedFallback
         ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles : b.handles;
-      for (const h of handles.map(H)) {
+      const assigned = new Set(handles.map(H));
+      const pool = sundayFootball && !filler
+        ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles.map(H) : assigned;
+      for (const h of pool) {
         if (h === "jakeandamir" && !filler) continue;
         if (
           h === "transformers" &&
@@ -245,8 +252,11 @@ const UTV = (() => {
             if (!dep || dep.i >= cursors.get(dep.key) ||
               (intervals.get(v.afterEpisode) || []).some(([x, y]) => x <= t && y > t)) continue;
           }
+          const saturdayHighlights = sundayFootball && v.kind === "highlight" && v.footballMatchDate === saturday;
+          if (!saturdayHighlights && !assigned.has(h)) continue;
           const previous = last.get(k);
-          if (previous !== undefined && civil(previous) === civil(t) && b.mode !== "catchup") continue;
+          if (previous !== undefined && civil(previous) === today && b.mode !== "catchup" &&
+              (!saturdayHighlights || t - previous < 3 * 3600000)) continue;
           if (filler) {
             if (
               a ||
@@ -258,7 +268,7 @@ const UTV = (() => {
               continue;
           } else {
             if (
-              v.duration < b.minDurationSeconds ||
+              v.duration < (saturdayHighlights ? Math.min(30, b.minDurationSeconds) : b.minDurationSeconds) ||
               (b.mode === "clip_block" &&
                 !["clip", "highlight"].includes(v.kind))
             )
@@ -288,7 +298,7 @@ const UTV = (() => {
               continue;
             if (b.mode === "catchup" && !last.has(k)) continue;
           }
-          items.push({ v, k, a, l: last.get(k) || 0, end });
+          items.push({ v, k, a, l: last.get(k) || 0, end, saturdayHighlights });
         }
       }
       let recent = [
@@ -299,6 +309,7 @@ const UTV = (() => {
       ].includes(b.mode);
       items.sort(
         (a, b) =>
+          Number(b.saturdayHighlights) - Number(a.saturdayHighlights) ||
           Number(t - a.l < 7 * D) - Number(t - b.l < 7 * D) ||
           Number(!a.a) - Number(!b.a) ||
           Number(Boolean(options.history?.[a.v.id])) -

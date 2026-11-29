@@ -1,5 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
+  const SCHEDULE_REVISION = 2;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
@@ -73,6 +74,7 @@ const Broadcast = (() => {
   const finishAt = t => UTV.at(UTV.civil(t) + 7 * DAY, 0);
   function schedule(rebuild = false, t = Date.now()) {
     const old = state.schedule;
+    rebuild ||= Boolean(old && old.revision !== SCHEDULE_REVISION);
     if (!rebuild && old?.finish >= finishAt(t)) return old;
     const starts = {};
     const preserved = {};
@@ -101,6 +103,7 @@ const Broadcast = (() => {
       { finish: finishAt(t), starts, cursors, history: app.history() });
     for (const n of Object.keys(preserved)) next.channels[n] = [...preserved[n], ...next.channels[n]];
     next.start = Math.min(t, ...Object.values(preserved).filter(rows => rows.length).map(rows => rows[0].start));
+    next.revision = SCHEDULE_REVISION;
     state.schedule = next;
     persist();
     return next;
@@ -268,6 +271,8 @@ const Broadcast = (() => {
         ${input('Duplicate identity (same programme across uploads)', 'identity', editing.identity || editing.title)}
         ${aliases.length ? '<p>Matching titles from other creators: ' + e(aliases.map(row => '@' + row.handle).join(', ')) + '</p>' : ''}
         ${input('Spoiler embargo episode ID', 'afterEpisode', editing.afterEpisode || '')}
+        ${input('Football match date (for highlights)', 'footballMatchDate', editing.footballMatchDate || '', 'date')}
+        <p>Use the verified match date in UK time. Sunday’s Overtime Sports 1 prioritises Saturday match highlights.</p>
         ${input('Live priority (0–100)', 'priority', editing.priority || 0, 'number')}
         <label><input name="approved" type="checkbox" ${editing.approved ? 'checked' : ''}> Individually reviewed and suitable for broadcast</label>
         <button type="submit">Save review</button></form>` : ''}
@@ -376,7 +381,12 @@ const Broadcast = (() => {
         if (state.series.some(s => s.ids.includes(row.id)) && kind !== 'full' && kind !== 'archive') {
           throw Error('A verified series entry must remain classified as a full episode or archive.');
         }
-        state.review[row.id] = { approved: data.has('approved'), kind, identity: identity || row.id,
+        const footballMatchDate = data.get('footballMatchDate');
+        if (footballMatchDate && kind !== 'highlight') throw Error('Set a football match date only for highlights.');
+        if (footballMatchDate && footballMatchDate > new Intl.DateTimeFormat('sv-SE', {
+          timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).format(Date.now())) throw Error('Enter the date of a match that has already taken place.');
+        state.review[row.id] = { footballMatchDate, approved: data.has('approved'), kind, identity: identity || row.id,
           priority, afterEpisode };
         selectedVideo = '';
         schedule(true);
