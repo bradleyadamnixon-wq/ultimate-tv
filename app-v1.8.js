@@ -367,10 +367,27 @@ async function toggleBroadcastFullscreen() {
   } catch { setTVWide(!tvWide); }
   updateBroadcastFullscreen();
 }
+const appFullscreen = $('appfullscreen');
+if (appFullscreen && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+  const update = () => {
+    const expanded = document.fullscreenElement === document.documentElement;
+    appFullscreen.textContent = expanded ? 'Exit full screen' : '⛶ Full screen';
+    appFullscreen.setAttribute('aria-pressed', String(expanded));
+  };
+  appFullscreen.hidden = false;
+  appFullscreen.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { notice('This browser could not open app full screen.'); }
+    update();
+  });
+  document.addEventListener('fullscreenchange', update);
+}
 document.addEventListener('fullscreenchange', updateBroadcastFullscreen);
 /* Broadcast uses the same official iframe, player loader, watchlist and history. */
 async function playBroadcast(programme) {
-  const { id, title, controls = '', description, offset, live, fallback, screen = '' } = programme;
+  const { id, title, controls = '', description, offset, live, fallback, screen = '', branding = '' } = programme;
   const previousSleep = $('broadcast-player') ? $('sleep')?.value : null;
   const keepTimer = Boolean(previousSleep && +previousSleep && controls);
   clearInterval(progressTimer);
@@ -385,7 +402,7 @@ async function playBroadcast(programme) {
   const sleep = '<label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>';
   modal(`<section id="broadcast-player"><div class="modalhead"><h2>${esc(title)}</h2><button data-act="close">Close</button></div>
     ${controls}${screen || `<p>${description}</p>`}
-    ${id ? `<div id="playerwrap">${channelEmbed([id], offset)}</div><div class="toolbar">
+    ${id ? `<div id="playerwrap">${channelEmbed([id], offset)}${branding}</div><div class="toolbar">
       <a href="${link(id)}" target="_blank" rel="noopener">Open on YouTube ↗</a>
       <button data-act="save" data-id="${id}" id="nowsave">${s.saved.includes(id) ? '✓ Saved' : 'Save'}</button>
       <button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button></div>` : ''}

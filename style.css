@@ -155,3 +155,15 @@
   min-height: 0;
 }
 #modalbody:fullscreen .station-ident { min-height: 65dvh; }
+
+.player-station-brand {
+  display: flex;
+  justify-content: flex-end;
+  padding: .35rem 0 0;
+  background: #090f1d;
+}
+.player-station-brand .channel-logo { min-height: 1.9rem; }
+@media (max-width: 460px) {
+  header .headeractions { justify-content: flex-end; }
+  #appfullscreen { font-size: .78rem; padding: .45rem .55rem; white-space: nowrap; }
+}

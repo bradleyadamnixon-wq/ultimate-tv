@@ -16,6 +16,12 @@ const {chromium} = require('playwright');
  await nav('TV Guide');
  await p.getByRole('heading',{name:'Seven-day guide'}).waitFor();
  assert.equal(await p.getByRole('button',{name:'Tune in',exact:true}).count(),8);
+ await p.locator('#appfullscreen').click();
+ await p.waitForFunction(() => document.fullscreenElement === document.documentElement);
+ await p.getByRole('heading',{name:'Seven-day guide'}).waitFor();
+ await p.locator('#appfullscreen').click();
+ await p.waitForFunction(() => !document.fullscreenElement);
+
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
  const schedule=await p.evaluate(()=>JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).schedule);
  await p.reload();

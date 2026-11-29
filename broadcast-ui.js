@@ -239,7 +239,7 @@ const Broadcast = (() => {
     const description = closedown || loading || ident ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
-      controls, screen, title: available || screen ? p.title : 'Intermission', description,
+      controls, screen, branding: `<div class="player-station-brand">${channelLogo(number)}</div>`, title: available || screen ? p.title : 'Intermission', description,
       id: available ? p.id : null, offset: restart || !p || p.kind === 'live' ? 0 : (now - p.start) / 1000,
       live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
         'This programme is temporarily unavailable.' : 'No playable programme fits this slot.'
