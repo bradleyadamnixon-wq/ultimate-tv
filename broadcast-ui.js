@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-6';
+  const SCHEDULE_REVISION = 'approved-network-v018-7';
   let network, networkData, byVideo;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
@@ -236,8 +236,21 @@ const Broadcast = (() => {
 
   function lastProgramme(number, plan, t) {
     const cutoff = UTV.at(UTV.civil(t), 0);
-    return plan.channels[number]?.findLast(row => row.id && row.end <= t &&
+    const scheduled = plan.channels[number]?.findLast(row => row.id && row.end <= t &&
       ApprovedNetwork.eligible(entry(row.id), cutoff, false));
+    if (scheduled) return scheduled;
+    const future = new Set(plan.channels[number]?.filter(row => row.start > t).map(row => row.id));
+    const pool = [...byVideo.values(), ...Object.values(state.localClearance || {})];
+    for (const row of pool) {
+      if (row.sequence || row.kind === 'marathon' || future.has(row.id) ||
+          !ApprovedNetwork.eligible(row, cutoff, false)) continue;
+      const def = row.matches.map(id => network.definitions.get(id)).find(item => item?.channel === number &&
+        !item.episodeOrder && !/live|conditional|seasonal|special|sequential|fixed_archive|dynamic/.test(item.mode || '') &&
+        !/conditional|overnight|after midnight/i.test(item.placement || '') &&
+        ApprovedNetwork.supports(row, item, network));
+      if (def) return { id: row.id, title: def.name };
+    }
+    return null;
   }
 
   function guide() {
@@ -255,9 +268,10 @@ const Broadcast = (() => {
         ${channelLogo(n)}<span class="broadcast-station-number" aria-hidden="true">${e(n)}</span></h2>
         <div class="broadcast-on-now"><p><b>On Now</b> ${e(on?.title || 'Intermission')}
         ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}</div>
-        <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at ' + time.format(on.end) + ' UK time' : upcoming?.title || 'Intermission')}</p>
+        <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at ' + time.format(on.end) + ' UK time' : upcoming ? time.format(upcoming.start) + ' UK · ' + upcoming.title +
+          (UTV.civil(upcoming.start) !== UTV.civil(now) ? ' (' + date.format(upcoming.start) + ')' : '') : 'Intermission')}</p>
         ${button('tune', 'Tune in', n)}
-        ${!on?.id && lastProgramme(n, p, now) ? button('catchUp', 'Watch last programme', n) : ''}</article>`;
+        ${!on?.id && lastProgramme(n, p, now) ? button('catchUp', 'Watch a programme', n) : ''}</article>`;
     });
     const hasProgrammes = programmesToday(p, now);
     const gaps = p.unavailable.filter(row => row.channel === channel && row.target >= start && row.target < end);

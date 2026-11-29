@@ -361,11 +361,11 @@ const ApprovedNetwork = (() => {
         return true;
       }
 
-      const recovery = catalogue.some(v => v.manualBootstrap === cutoff);
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
         [...network.programmes.values()].filter(p => p.channel === number &&
           (/archive|dynamic|^flexible/.test(p.mode) && !p.premiere ||
-          recovery && /fixed_premiere|weekly_block/.test(p.mode) && !p.episodeOrder))]));
+          /^(fixed_premiere|weekly_block)$/.test(p.mode) && !p.episodeOrder &&
+            !/conditional|overnight|after midnight|spoiler/i.test(p.placement || '')))]));
 
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
@@ -373,6 +373,7 @@ const ApprovedNetwork = (() => {
         const canMarathon = (q.number === '103' && weekday === 'Thu' &&
           !q.entries.some(row => ['wcw-nitro', 'from-the-vault'].includes(row.id))) ||
           (q.number !== '103' && ['Sat', 'Sun'].includes(weekday));
+        let nextRepeatAt = end;
         const selections = archiveByChannel[q.number].flatMap(def => {
           const marathon = /marathon/.test(def.id);
           if (marathon && !canMarathon) return [];
@@ -380,15 +381,22 @@ const ApprovedNetwork = (() => {
           const archive = /archive/.test(def.mode) || recoverySlot;
           const aired = v => Math.max(last.get(v.id) || 0, last.get(v.identity || v.id) || 0);
           const v = pick(q, def, start, end, { archive, marathon, filter: item => {
-            if (recoverySlot && (item.manualBootstrap !== cutoff || item.sequence ||
+            if (recoverySlot && (item.sequence ||
                 !['episode', 'documentary', 'event replay', 'feature', 'podcast', 'compilation'].includes(item.kind) ||
                 /news|preview|reaction|highlights|daily/.test(def.id + ' ' + text(def.name)))) return false;
             const promised = q.entries.some(reservation => reservation.kind !== 'repeat' &&
               (item.matches.includes(reservation.id) || reservation.members.some(member => item.matches.includes(member.id))));
             if (promised) return false;
             const previous = aired(item);
-            return !previous || start - previous >= 7 * DAY ||
-              (archive && !marathon && !seriesMode(def.mode) && !item.sequence && previous < cutoff);
+            if (!previous || start - previous >= 7 * DAY) return true;
+            if (!archive || marathon || seriesMode(def.mode) || item.sequence) return false;
+            if (previous < cutoff) return true;
+            const airedToday = (byIdentity.get(item.identity || item.id) || []).filter(row => row.start >= cutoff);
+            if (airedToday.length >= 2) return false;
+            const repeatAt = Math.max(...airedToday.map(row => row.end)) + 4 * 3600000;
+            if (repeatAt <= start) return true;
+            if (repeatAt + item.duration * 1000 <= end) nextRepeatAt = Math.min(nextRepeatAt, repeatAt);
+            return false;
           } });
           if (!v) return [];
           const previous = aired(v);
@@ -400,7 +408,7 @@ const ApprovedNetwork = (() => {
           a.def.id.localeCompare(b.def.id) || a.v.id.localeCompare(b.v.id));
         const next = selections[0];
         // Fill one item at a time to arbitrate overlap with the other stations.
-        if (!next || !air(q, next.v, next.def, q.cursor, next.mode, end)) gap(q, end);
+        if (!next || !air(q, next.v, next.def, q.cursor, next.mode, end)) gap(q, nextRepeatAt);
       };
 
       while (queues.length) {
@@ -488,6 +496,6 @@ const ApprovedNetwork = (() => {
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 
-  return { compile, candidates, classifyUpload, cleared, duration, eligible, plan, opening, DAY };
+  return { compile, candidates, classifyUpload, cleared, supports, duration, eligible, plan, opening, DAY };
 })();
 if (typeof module !== 'undefined') module.exports = ApprovedNetwork;
