@@ -94,10 +94,25 @@ const { chromium } = require('playwright');
     await subscriptions.clock.setFixedTime(signOn + 16 * 60000 + 4000);
     await subscriptions.locator('#broadcast-player iframe[src*="TEST0000113"]').waitFor();
     await subscriptions.getByRole('button', { name: 'Close', exact: true }).click();
-    await subscriptions.clock.setFixedTime(signOn + 15 * 60000);
+    await subscriptions.clock.setFixedTime(signOn + 14 * 60000);
     await channelList.locator('[data-value="101"]').click();
     await subscriptions.locator('#broadcast-player').getByRole('button', { name: 'Full screen', exact: false }).click();
     await subscriptions.waitForFunction(() => document.fullscreenElement?.id === 'modalbody');
+    const tuner = subscriptions.locator('#broadcast-player .tvremote');
+    const title = subscriptions.locator('#broadcast-player .modalhead');
+    const controls = subscriptions.locator('.station-controls-toggle');
+    assert.ok(await tuner.isHidden());
+    assert.ok(await title.isHidden());
+    assert.equal(await subscriptions.locator('.station-clock').textContent(), '06:14');
+    assert.match(await subscriptions.locator('.station-ticker').innerText(), /Football League review/);
+    await controls.click();
+    assert.ok(await tuner.isVisible());
+    assert.ok(await title.isVisible());
+    await controls.click();
+    assert.ok(await tuner.isHidden());
+    await subscriptions.clock.setFixedTime(signOn + 15 * 60000);
+    await subscriptions.waitForFunction(() => document.querySelector('.station-clock')?.textContent === '06:15');
+
     for (const [width, height] of [[1280, 591], [844, 390], [390, 844]]) {
       await subscriptions.setViewportSize({ width, height });
       const geometry = await subscriptions.evaluate(() => {

@@ -229,7 +229,15 @@ const Broadcast = (() => {
     const closedown = p?.kind === 'off_air';
     const loading = p?.kind === 'updating';
     const ident = p?.kind === 'ident';
-    const upcoming = ident && (p.upcoming || schedule(false, now).channels[number].find(row => row.start === p.end && row.id));
+    const upcoming = p && (p.upcoming || schedule(false, now).channels[number]
+      .find(row => row.id && row.start >= p.end));
+    const branding = `<div class="player-station-brand">
+      <time class="station-clock" aria-label="UK time">${time.format(now)}</time>
+      <button class="secondary station-controls-toggle" data-act="broadcastcontrols" aria-expanded="false">Controls</button>
+      <div class="station-ticker"><b>Up next</b><span class="station-ticker-window">
+        <span>${e(upcoming?.title || 'See TV Guide')}</span></span></div>
+      ${channelLogo(number)}
+    </div>`;
     const screen = ident ? `<div class="station-ident">
       <span class="station-ident-logo">${channelLogo(number)}</span>
       ${upcoming ? `<p><b>Up next</b> ${e(upcoming.title)}</p>` : ''}</div>`
@@ -239,7 +247,7 @@ const Broadcast = (() => {
     const description = closedown || loading || ident ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
-      controls, screen, branding: `<div class="player-station-brand">${channelLogo(number)}</div>`, title: available || screen ? p.title : 'Intermission', description,
+      controls, screen, branding, title: available || screen ? p.title : 'Intermission', description,
       id: available ? p.id : null, offset: restart || !p || p.kind === 'live' ? 0 : (now - p.start) / 1000,
       live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
         'This programme is temporarily unavailable.' : 'No playable programme fits this slot.'
@@ -252,6 +260,9 @@ const Broadcast = (() => {
         return;
       }
       const t = Date.now(), next = current(number, t);
+      const clock = document.getElementById('broadcast-player').querySelector('.station-clock');
+      const minute = time.format(t);
+      if (clock && clock.textContent !== minute) clock.textContent = minute;
       const eligible = next?.id && (next.kind === 'live' || scheduleEligible(next, t));
       if (transition && t < transition.end && eligible && next.start === transition.upcoming.start) return;
       if (JSON.stringify([next?.id, next?.start, next?.kind, Boolean(eligible)]) === key) return;
