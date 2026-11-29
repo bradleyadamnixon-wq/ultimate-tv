@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 6;
+  const SCHEDULE_REVISION = 7;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
@@ -175,7 +175,7 @@ const Broadcast = (() => {
     }));
     const start = Math.min(...Object.values(starts));
     const next = UTV.plan(master, scheduledVideos(), state.series, start, t, prior,
-      { finish: finishAt(t), starts, cursors, history: app.history(), dailySports: true, subscriptionMode: true });
+      { finish: finishAt(t), starts, cursors, history: app.history(), dailySports: true, subscriptionMode: true, idents: true });
     for (const n of Object.keys(preserved)) next.channels[n] = [...preserved[n], ...next.channels[n]];
     next.start = Math.min(t, ...Object.values(preserved).filter(rows => rows.length).map(rows => rows[0].start));
     next.revision = SCHEDULE_REVISION;
@@ -228,10 +228,15 @@ const Broadcast = (() => {
       <button data-act="tvwide">⛶ TV mode</button></div>`;
     const closedown = p?.kind === 'off_air';
     const loading = p?.kind === 'updating';
-    const screen = closedown ? `<div class="overtime-closedown"><span>${e(byNumber(number).channel.name.toUpperCase())}</span>
+    const ident = p?.kind === 'ident';
+    const upcoming = ident && schedule(false, now).channels[number].find(row => row.start === p.end && row.id);
+    const screen = ident ? `<div class="station-ident">
+      <span class="station-ident-logo">${channelLogo(number)}</span>
+      ${upcoming ? `<p><b>Up next</b> ${e(upcoming.title)}</p>` : ''}</div>`
+      : closedown ? `<div class="overtime-closedown"><span>${e(byNumber(number).channel.name.toUpperCase())}</span>
       <strong>OFF AIR</strong><p>Back at 06:00 UK time</p>${button('tune', 'Watch Overtime Gold', '103')}</div>`
       : loading ? '<p role="status">Checking yesterday’s uploads and preparing both channels…</p>' : '';
-    const description = closedown || loading ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
+    const description = closedown || loading || ident ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
       controls, screen, title: available || screen ? p.title : 'Intermission', description,
@@ -260,7 +265,7 @@ const Broadcast = (() => {
     const lines = master.channels.map(c => {
       const n = room(c);
       const on = current(n, now);
-      const upcoming = p.channels[n].find(row => row.start > now);
+      const upcoming = p.channels[n].find(row => row.start > now && row.kind !== 'ident');
       const progress = on && Number.isFinite(on.end) ?
         `<progress max="${on.end - on.start}" value="${now - on.start}" aria-label="Current programme progress"></progress>` : '';
       return `<article class="panel"><h2 class="broadcast-station" aria-label="${e(n + ' · ' + c.channel.name)}">
@@ -274,7 +279,7 @@ const Broadcast = (() => {
     const setup = !hasProgrammes ? `<section class="panel"><h2>Fill your TV Guide</h2>
       <p>Import your subscriptions in Sources, then tap Refresh to build the guide from playable uploads.</p>
       <div class="toolbar"><button data-act="go" data-id="Sources">Sources</button></div></section>` : '';
-    const rows = p.channels[channel].filter(row => row.end > start && row.start < end);
+    const rows = p.channels[channel].filter(row => row.kind !== 'ident' && row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
       <strong>${e(row.title)}</strong> · ${e(row.block)}
       ${row.id ? ' · ' + e([labels[row.kind], row.episode].filter(Boolean).join(' · ')) : ''}
@@ -401,7 +406,7 @@ const Broadcast = (() => {
       const next = s.ids.findIndex(id => !finished(id, t));
       return [s.key, next < 0 ? s.ids.length : next];
     }));
-    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors, dailySports: true, subscriptionMode: true });
+    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors, dailySports: true, subscriptionMode: true, idents: true });
     const byTime = Object.values(plan.channels).flat().filter(row => row.id).sort((a, b) => a.start - b.start);
     const invalid = series.filter(s => {
       let expected = cursors[s.key];

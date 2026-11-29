@@ -185,3 +185,23 @@ test('subscription mode schedules playable imports and labels older sports fallb
   assert.ok(!engine.eligible({ ...newest, gb: false }, start, true));
   assert.deepEqual(engine.audit(plan).errors, []);
 });
+
+test('station idents take four scheduled seconds between videos that fit in full', () => {
+  const start = START + 6 * 3600000;
+  const clips = [
+    video(96, 'skysportsfootball', { kind: 'highlight', duration: 60, published: "2026-11-29T18:00:00Z", sportsFlagship: true }),
+    video(97, 'skysportsfootball', { kind: 'highlight', duration: 60, published: "2026-11-29T18:00:00Z", sportsFlagship: true })
+  ];
+  const config = structuredClone(master);
+  for (const channel of config.channels.slice(1)) {
+    for (const block of channel.week.Mon) block.enabled = false;
+  }
+  const flags = { dailySports: true, idents: true };
+  const room = engine.plan(config, clips, [], start, start, [], { ...flags, finish: start + 124000 });
+  assert.deepEqual(room.channels['101'].map(row => [row.kind, row.end - row.start]),
+    [['highlight', 60000], ['ident', 4000], ['highlight', 60000]]);
+  assert.deepEqual(engine.audit(room).errors, []);
+  const exact = engine.plan(config, clips, [], start, start, [], { ...flags, finish: start + 120000 });
+  assert.deepEqual(exact.channels['101'].map(row => [row.kind, row.end - row.start]),
+    [['highlight', 60000], ['highlight', 60000]]);
+});

@@ -63,7 +63,8 @@ const { chromium } = require('playwright');
       if (window !== window.top || localStorage.getItem('ultimate-tv-v1')) return;
       const clips = [
         ['TEST0000111', 'skysportsfootball', 'Fictional Championship package', 'UCabcdefghijklmnopqrstuv'],
-        ['TEST0000112', 'ESPNnl', 'Fictional Dutch round-up', 'UCbcdefghijklmnopqrstuvw']
+        ['TEST0000112', 'ESPNnl', 'Fictional Dutch round-up', 'UCbcdefghijklmnopqrstuvw'],
+        ['TEST0000113', 'theEFL', 'Fictional Football League review', 'UCcdefghijklmnopqrstuvwx']
       ];
       const sources = clips.map(([, handle]) => ({ handle, name: handle, category: 'Football', status: 'standard' }));
       const resolved = Object.fromEntries(clips.map(([, handle, , id]) =>
@@ -82,7 +83,12 @@ const { chromium } = require('playwright');
     await subscriptions.route('https://www.youtube.com/**', route => route.fulfill({ body: '' }));
     await channelList.locator('[data-value="101"]').click();
     assert.match(await subscriptions.locator('#broadcast-player iframe').getAttribute('src'), /TEST0000111/);
-    console.log('PASS active subscriptions populate both sports rows and tune into the correct video');
+    await subscriptions.clock.setFixedTime(signOn + 16 * 60000 + 1000);
+    await subscriptions.locator('.station-ident').getByText('Fictional Football League review', { exact: false }).waitFor();
+    assert.equal(await subscriptions.locator('#broadcast-player iframe').count(), 0);
+    await subscriptions.clock.setFixedTime(signOn + 16 * 60000 + 4000);
+    await subscriptions.locator('#broadcast-player iframe[src*="TEST0000113"]').waitFor();
+    console.log('PASS synced sports playback, station ident and automatic tune into the next video');
 
   } finally {
     await browser.close();

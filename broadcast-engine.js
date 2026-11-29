@@ -390,6 +390,14 @@ const UTV = (() => {
       );
       return items[0];
     }
+    function selectProgramme(q) {
+      let video = choose(q, false);
+      if (!video && !q.b.protected && dailyChannel(q.n) && q.b.mode === "event_or_catchup") {
+        video = choose(q, false, true);
+      }
+      if (!video && options.subscriptionMode && !q.b.protected) video = choose(q, false, false, true);
+      return video ? { video, filler: false } : { video: choose(q, true), filler: true };
+    }
     let count = 0;
     while (tasks.length) {
       tasks.sort(
@@ -399,15 +407,22 @@ const UTV = (() => {
           (b.b.priority || 0) - (a.b.priority || 0) ||
           +a.n - +b.n,
       );
-      let q = tasks.shift(),
-        v = choose(q, false),
-        f = false;
-      if (!v && !q.b.protected && (q.n === "101" || q.n === "102") &&
-          q.b.mode === "event_or_catchup") v = choose(q, false, true);
-      if (!v && options.subscriptionMode && !q.b.protected) v = choose(q, false, false, true);
-      if (!v) {
-        v = choose(q, true);
-        f = true;
+      const q = tasks.shift();
+      let { video: v, filler: f } = selectProgramme(q);
+      const previous = out[q.n].at(-1);
+      const identEnd = q.t + 4000;
+      const protectedStart = q.b.protected && q.t === at(civil(q.t), min(q.b.start));
+      if (options.idents && previous?.id && previous.end === q.t &&
+          v && v.end + 4000 <= q.z && !protectedStart) {
+        const delayed = selectProgramme({ ...q, t: identEnd });
+        if (delayed.video?.v.id === v.v.id) {
+          out[q.n].push({
+            id: null, title: "Station ident", kind: "ident", start: q.t, end: identEnd, block: q.b.name
+          });
+          q.t = identEnd;
+          v = delayed.video;
+          f = delayed.filler;
+        }
       }
       let p = v
         ? {

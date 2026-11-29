@@ -106,3 +106,35 @@
 .channel-logo-401 { --station-color: #ffb483; }
 .channel-logo-402 { --station-color: #ff94bd; }
 .channel-logo-501 { --station-color: #75dcf2; }
+
+.station-ident {
+  display: grid;
+  place-content: center;
+  place-items: center;
+  gap: 1rem;
+  min-height: min(50vh, 24rem);
+  margin-block: 1rem;
+  padding: 1.25rem;
+  text-align: center;
+  background: repeating-linear-gradient(0deg, #091935 0 3px, #0b1e3c 3px 4px);
+  border: 1px solid #314e77;
+  border-radius: .4rem;
+}
+.station-ident .channel-logo {
+  width: min(55vw, 14rem);
+  min-height: 5rem;
+  padding: .65rem 1rem;
+  font-size: 1.1rem;
+  text-align: left;
+  box-shadow: 0 0 25px color-mix(in srgb, var(--station-color), transparent 68%);
+}
+.station-ident .channel-logo strong { font-size: clamp(1.3rem, 5vw, 2rem); }
+.station-ident p { margin: 0; color: #eff5ff; overflow-wrap: anywhere; }
+.station-ident p b { color: var(--cyan); margin-inline-end: .35rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .station-ident-logo { animation: station-ident-in .35s ease-out both; }
+  @keyframes station-ident-in {
+    from { opacity: 0; transform: translateY(.3rem) scale(.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
