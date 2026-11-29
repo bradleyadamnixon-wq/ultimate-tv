@@ -150,12 +150,6 @@
   border-radius: 0;
   background: #090f1d;
 }
-#modalbody:fullscreen .player {
-  height: min(76dvh, 56.25vw);
-  min-height: 0;
-}
-#modalbody:fullscreen .station-ident { min-height: 65dvh; }
-
 .player-station-brand {
   display: flex;
   justify-content: flex-end;
@@ -167,3 +161,108 @@
   header .headeractions { justify-content: flex-end; }
   #appfullscreen { font-size: .78rem; padding: .45rem .55rem; white-space: nowrap; }
 }
+
+
+:is(#modalbody:fullscreen, .tvwide #modalbody) {
+  height: 100%;
+}
+#modalbody:fullscreen {
+  padding: clamp(.4rem, 1.1vw, 1rem);
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  gap: .35rem .7rem;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "title" "remote" "info" "picture" "extras";
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .modalhead {
+  grid-area: title;
+  margin: 0;
+  min-width: 0;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .modalhead h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(.9rem, 2vw, 1.15rem);
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .tvremote {
+  grid-area: remote;
+  margin: 0;
+  padding: .35rem;
+  gap: .3rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .tvremote button,
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .modalhead button {
+  padding: .4rem .6rem;
+  font-size: .8rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .broadcast-description {
+  grid-area: info;
+  margin: 0;
+  font-size: .76rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player :is(#playerwrap, .station-ident, .overtime-closedown) {
+  grid-area: picture;
+  margin: 0;
+  min-height: 0;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player #playerwrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player #playerwrap > * {
+  --picture-height: min(calc(100cqh - 2.1rem), 56.25cqw);
+  --picture-width: min(100cqw, max(200px, calc(var(--picture-height) * 16 / 9)));
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .player {
+  width: var(--picture-width);
+  height: max(200px, var(--picture-height));
+  min-height: 200px;
+  max-height: none;
+  flex: none;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) .player-station-brand {
+  width: var(--picture-width);
+  padding-top: .2rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) .broadcast-extras {
+  grid-area: extras;
+  min-width: 0;
+  font-size: .76rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) .broadcast-extras .toolbar {
+  margin: 0 0 .25rem;
+}
+:is(#modalbody:fullscreen, .tvwide #modalbody) .broadcast-extras :is(button, select) {
+  padding: .25rem .4rem;
+}
+
+@media (orientation: landscape) and (min-width: 560px) {
+  :is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player {
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, 17%);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas: "title title" "picture remote" "picture info" "picture extras";
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .tvremote {
+    align-content: start;
+    align-items: flex-start;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .tvremote label {
+    width: 100%;
+    font-size: .7rem;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody) #broadcast-player .tvremote select {
+    width: 100%;
+    padding: .25rem;
+    font-size: .76rem;
+  }
+  :is(#modalbody:fullscreen, .tvwide #modalbody) .broadcast-extras { overflow: auto; }
+}
+
+.tvwide #modalbody:has(#broadcast-player) { display: block; }

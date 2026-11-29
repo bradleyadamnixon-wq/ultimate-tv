@@ -235,7 +235,7 @@ const Broadcast = (() => {
       ${upcoming ? `<p><b>Up next</b> ${e(upcoming.title)}</p>` : ''}</div>`
       : closedown ? `<div class="overtime-closedown"><span>${e(byNumber(number).channel.name.toUpperCase())}</span>
       <strong>OFF AIR</strong><p>Back at 06:00 UK time</p>${button('tune', 'Watch Overtime Gold', '103')}</div>`
-      : loading ? '<p role="status">Checking yesterday’s uploads and preparing both channels…</p>' : '';
+      : loading ? '<p class="broadcast-description" role="status">Checking yesterday’s uploads and preparing both channels…</p>' : '';
     const description = closedown || loading || ident ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({

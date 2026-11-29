@@ -98,6 +98,24 @@ const { chromium } = require('playwright');
     await channelList.locator('[data-value="101"]').click();
     await subscriptions.locator('#broadcast-player').getByRole('button', { name: 'Full screen', exact: false }).click();
     await subscriptions.waitForFunction(() => document.fullscreenElement?.id === 'modalbody');
+    for (const [width, height] of [[1280, 591], [844, 390], [390, 844]]) {
+      await subscriptions.setViewportSize({ width, height });
+      const geometry = await subscriptions.evaluate(() => {
+        const picture = document.querySelector('#broadcast-player iframe').getBoundingClientRect();
+        const logo = document.querySelector('.player-station-brand .channel-logo').getBoundingClientRect();
+        return {
+          picture: { top: picture.top, right: picture.right, bottom: picture.bottom, height: picture.height },
+          logo: { top: logo.top, right: logo.right, bottom: logo.bottom },
+          width: innerWidth, height: innerHeight
+        };
+      });
+      assert.ok(geometry.picture.height >= 200);
+      assert.ok(geometry.picture.top >= 0 && geometry.picture.right <= geometry.width + 1);
+      assert.ok(geometry.logo.top >= geometry.picture.bottom - 1);
+      assert.ok(geometry.logo.bottom <= geometry.height + 1, JSON.stringify(geometry));
+      assert.ok(Math.abs(geometry.logo.right - geometry.picture.right) < 2);
+    }
+
     const afterIdent = signOn + 16 * 60000 + 6000;
     await subscriptions.clock.setFixedTime(afterIdent);
     await subscriptions.locator('.station-ident').waitFor();

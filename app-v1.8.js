@@ -401,12 +401,13 @@ async function playBroadcast(programme) {
   const current = () => epoch === playerEpoch && $('modal').open;
   const sleep = '<label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>';
   modal(`<section id="broadcast-player"><div class="modalhead"><h2>${esc(title)}</h2><button data-act="close">Close</button></div>
-    ${controls}${screen || `<p>${description}</p>`}
-    ${id ? `<div id="playerwrap">${channelEmbed([id], offset)}${branding}</div><div class="toolbar">
+    ${controls}${screen || `<p class="broadcast-description">${description}</p>`}
+    ${id ? `<div id="playerwrap">${channelEmbed([id], offset)}${branding}</div>` : ''}
+    <div class="broadcast-extras">${id ? `<div class="toolbar">
       <a href="${link(id)}" target="_blank" rel="noopener">Open on YouTube ↗</a>
       <button data-act="save" data-id="${id}" id="nowsave">${s.saved.includes(id) ? '✓ Saved' : 'Save'}</button>
       <button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button></div>` : ''}
-    ${sleep}<p ${screen ? 'hidden' : ''} id="playstatus" role="status">${esc(fallback || 'Press play inside YouTube if playback does not start.')}</p></section>`);
+    ${sleep}<p ${screen ? 'hidden' : ''} id="playstatus" role="status">${esc(fallback || 'Press play inside YouTube if playback does not start.')}</p></div></section>`);
   if (keepTimer) $('sleep').value = previousSleep;
   if (!controls) setTVWide(false);
   else setTVWide(tvWide);
