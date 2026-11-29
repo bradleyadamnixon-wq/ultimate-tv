@@ -32,3 +32,19 @@
 #broadcast-player .tvremote { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 #broadcast-player .tvremote select { max-width: 74vw; }
 #broadcast-player .player { display: block; }
+
+.overtime-closedown {
+  display: grid;
+  place-items: center;
+  gap: .75rem;
+  min-height: min(42vh, 19rem);
+  margin-block: 1rem;
+  padding: 1rem;
+  text-align: center;
+  color: #fff;
+  background: repeating-linear-gradient(0deg, #0b2451 0 3px, #0d2858 3px 4px);
+  border: 2px solid #87a7da;
+}
+.overtime-closedown span { font-size: clamp(1rem, 4vw, 2rem); font-weight: 800; letter-spacing: .07em; }
+.overtime-closedown strong { background: #a91527; padding: .25rem .75rem; letter-spacing: .15em; }
+.overtime-closedown p { margin: 0; }

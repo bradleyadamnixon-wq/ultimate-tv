@@ -1,0 +1,71 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+    headless: true,
+    args: ['--no-sandbox']
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const midnight = Date.UTC(2026, 10, 30);
+    const signOn = midnight + 6 * 3600000;
+    await page.clock.setFixedTime(signOn - 60000);
+    await page.addInitScript(() => {
+      if (window !== window.top || localStorage.getItem('ultimate-tv-v1')) return;
+      localStorage.setItem('ultimate-tv-v1', JSON.stringify({ key: 'fixture', lastSync: Date.now() }));
+      const id = 'TEST0000099';
+      const video = {
+        id, handle: 'WWE', title: 'Fictional headline package', checked: Date.now(),
+        published: '2026-11-29T19:00:00Z', duration: 900, public: true,
+        embeddable: true, gb: true, ageRestricted: false, state: 'none'
+      };
+      localStorage.setItem('ultimate-tv-broadcast-v2', JSON.stringify({ videos: { [id]: video } }));
+    });
+    let finishUploadCheck;
+    const check = new Promise(resolve => { finishUploadCheck = resolve; });
+    await page.route('https://www.googleapis.com/youtube/v3/**', async route => {
+      await check;
+      await route.fulfill({ status: 403, json: { error: { message: 'API key fixture rejected' } } });
+    });
+    await page.goto(process.env.ULTIMATE_TV_TEST_URL || 'http://127.0.0.1:8765/');
+    await page.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
+    const tune = () => page.locator('[data-broadcast=tune][data-value="101"]').first().click();
+    await tune();
+    await page.locator('.overtime-closedown').getByText('OFF AIR', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Watch Overtime Gold' }).click();
+    assert.equal(await page.locator('[data-field=tuner]').inputValue(), '103');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await page.clock.setFixedTime(signOn + 60000);
+    await tune();
+    await page.getByRole('heading', { name: 'Updating today’s schedule…' }).waitFor();
+    finishUploadCheck();
+    await page.waitForFunction(() => Boolean(JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).dailyBuilt));
+    await page.getByRole('heading', { name: 'Intermission' }).waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByText('The upload check was incomplete.', { exact: false }).waitFor();
+
+    const before = await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).schedule);
+    await page.reload();
+    await page.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
+    await page.getByRole('heading', { name: 'Seven-day guide' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).schedule), before);
+    await page.locator('#nav button').filter({ hasText: 'Programme Catalogue' }).click();
+    await page.getByRole('button', { name: 'Review', exact: true }).click();
+    await page.locator('[name=kind]').selectOption('highlight');
+    await page.locator('[name=approved]').check();
+    await page.locator('[name=sportsFlagship]').check();
+    await page.getByRole('button', { name: 'Save review' }).click();
+    await page.getByRole('button', { name: 'Update today’s sports guide' }).click();
+    await page.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
+    await page.getByText('On Now Fictional headline package', { exact: false }).first().waitFor();
+    assert.deepEqual(errors, []);
+    console.log('PASS closedown, Gold shortcut, update screen, failed API fallback, persisted lineup and reviewed sports republish');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

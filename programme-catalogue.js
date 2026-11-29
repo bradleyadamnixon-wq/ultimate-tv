@@ -85,14 +85,28 @@ const ProgrammeCatalogue = (() => {
       try { return await callback(); }
       finally { busy = false; }
     }
-    function scan(handle, forced = false) {
+    function scan(handle, forced = false, publishedSince = null) {
       return run(async () => {
         const channel = await verifiedSource(handle);
         if (!forced && Date.now() - (channel.scanned || 0) < DAY) return;
-        const response = await api('playlistItems', { playlistId: channel.uploads, part: 'contentDetails', maxResults: 25 });
-        const ids = (response.items || []).map(item => item.contentDetails.videoId)
-          .filter(id => !videos[id] || Date.now() - videos[id].checked >= 7 * DAY);
-        await refresh(ids, Object.fromEntries(ids.map(id => [id, { handle, channelId: channel.id }])));
+        let pageToken;
+        let pages = 0;
+        do {
+          const response = await api('playlistItems', {
+            playlistId: channel.uploads, part: 'contentDetails',
+            maxResults: publishedSince === null ? 25 : 50, ...(pageToken ? { pageToken } : {})
+          });
+          const dates = (response.items || []).map(item => Date.parse(item.contentDetails.videoPublishedAt));
+          const ids = (response.items || []).filter((item, i) => publishedSince === null ||
+            !Number.isFinite(dates[i]) || dates[i] >= publishedSince)
+            .map(item => item.contentDetails.videoId)
+            .filter(id => !videos[id] || Date.now() - videos[id].checked >= 7 * DAY);
+          await refresh(ids, Object.fromEntries(ids.map(id => [id, { handle, channelId: channel.id }])));
+          pageToken = response.nextPageToken;
+          pages++;
+          if (publishedSince === null || dates.some(date => date < publishedSince)) break;
+          if (pages >= 4 && pageToken) throw Error('Could not finish checking yesterday’s uploads for @' + handle);
+        } while (pageToken);
         channel.scanned = Date.now();
         persist();
       });

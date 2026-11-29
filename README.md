@@ -10,7 +10,6 @@ Ultimate TV is a static GitHub Pages PWA. The TV Guide schedules eight channels 
 4. For continuing series, load the official playlist and save the reviewed episode IDs in verified broadcast order for each season. Use the same series title for succeeding seasons. Select that series in Programme Director to dedicate a block to it. Episodes follow broadcast order and eligible aired episodes appear under **Verified series and catch-up**.
 5. Use **Schedule Simulator** to check coverage. The fictional fixture option never enters the active schedule. Use **Programme Director** to edit and validate each day's blocks or import, export and reset programming.
 
-On Sundays from the 09:00 block through Weekend Sports Review, Overtime Sports 1 prioritises reviewed Friday and Saturday football highlights. Saturday leads and fresh Friday highlights come before repeats. Set **Football match date** while reviewing each highlight. The original block selection covers shortages, and confirmed live events can still take over. A highlight can repeat after three hours.
 
 The initial catalogue is empty. Until actual videos have been individually reviewed, the network displays scheduled blocks and intermissions. Approved sports events require current YouTube confirmation of a live start, public UK embeddability and a manual live classification. YouTube retains final control over playback and access.
 
@@ -20,4 +19,11 @@ Run `python3 -m http.server 8765` from the project directory, then open `http://
 
 The browser checks are in `tests/browser-smoke.cjs` and `tests/browser-catalogue.cjs`. They use Playwright and a running local server. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use a system Chromium, or install Playwright’s Chromium. Set `ULTIMATE_TV_TEST_URL` to check a project subpath. The catalogue check intercepts YouTube and Data API traffic with fictional fixtures.
 
-On Sundays at 09:00 UK time, Sports 1 runs **Premier League Highlights & Reaction** with reviewed Friday and Saturday uploads from Sky Sports Premier League. Set the match date and classify each upload as Highlights or Post-match analysis.
+
+### Overtime daily schedule
+
+Sports 1 and 2 close down from midnight until 06:00 London time. The browser checks yesterday’s official uploads when it prepares the daily lineup. Approved previous-day uploads get first use and eligible archive programmes fill gaps. The schedule is stored locally once built. Programme Catalogue has editorial flags for flagship highlights and full AAA episodes. The schedule reserves a Monday 17:00–19:00 UK replay window for full AAA episodes published on Sunday UK time. AwayDays is excluded from the two daily sports lineups.
+
+Run `node --test tests/broadcast-engine.test.cjs tests/overtime-preview.test.cjs` to exercise scheduling and guide transitions with fictional data. Run the local HTTP server described above and choose **TV Guide** or **Schedule Simulator** to inspect the preview. The daily build works from the web app while open and uses cached reviewed material when the upload check is unavailable.
+
+To add reviewed material after the daily lineup has been set, open **Programme Catalogue → Update today’s sports guide**. This republishes the remaining schedule and keeps an eligible programme already in progress. The schedule update can run while the app is open. Playback still depends on YouTube and each video’s availability.

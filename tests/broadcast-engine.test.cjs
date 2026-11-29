@@ -124,3 +124,44 @@ test('Sunday Premier League review airs approved Sky match highlights before ana
   assert.deepEqual(block.filter(row => row.id).map(row => row.id), [highlights.id, reaction.id]);
   assert.equal(block.at(-1).kind, 'intermission');
 });
+
+test('paired daily sports use yesterday’s UK uploads, flagship priority, archive fallback and AAA appointment', () => {
+  const midnight = Date.UTC(2026, 10, 30);
+  const priorDay = '2026-11-29T08:00:00Z';
+  const sky = video(41, 'skysportsfootball', { published: priorDay, kind: 'highlight' });
+  const flagship = video(42, 'WWE', { published: priorDay, kind: 'highlight', sportsFlagship: true });
+  const dutch = video(43, 'ESPNnl', { published: priorDay, kind: 'highlight' });
+  const future = video(44, 'WWE', { published: '2026-11-30T00:03:00Z', kind: 'highlight', sportsFlagship: true });
+  const archive = video(45, 'ITVSport', { published: '2026-10-01T00:00:00Z', kind: 'archive' });
+  const aaa = video(46, 'WWE', { published: priorDay, aaaReplay: true, duration: 4200 });
+  const awayDays = video(47, 'awaydaysfootball', { published: priorDay });
+  const clips = [sky, flagship, dutch, future, archive, aaa, awayDays];
+  const plan = engine.plan(master, clips, [], midnight, midnight + 3600000, [], { dailySports: true });
+  const opening = midnight + 6 * 3600000;
+  const one = plan.channels['101'].filter(row => row.start < midnight + DAY);
+  const two = plan.channels['102'].filter(row => row.start < midnight + DAY);
+  assert.equal(one[0].kind, 'off_air');
+  assert.equal(two[0].end, opening);
+  assert.equal(one[1].id, flagship.id);
+  assert.equal(two[1].id, dutch.id);
+  assert.equal(one[2].id, sky.id);
+  assert.ok([...one, ...two].some(row => row.id === archive.id));
+  assert.ok(![...one, ...two].some(row => row.id === future.id || row.id === awayDays.id));
+  const aaaStart = midnight + 17 * 3600000;
+  assert.equal(two.find(row => row.start === aaaStart)?.id, aaa.id);
+  assert.equal(engine.current(plan, '101', midnight + DAY + 6 * 3600000).id, future.id);
+  assert.deepEqual(engine.audit(plan).errors, []);
+});
+
+test('closedown ends at 06:00 London time over both clock changes', () => {
+  for (const [civil, hours] of [[Date.UTC(2026, 2, 29), 5], [Date.UTC(2026, 9, 25), 7]]) {
+    const start = engine.at(civil, 0);
+    const plan = engine.plan(master, [], [], start, start, [], { dailySports: true });
+    for (const channel of ['101', '102']) {
+      const row = plan.channels[channel][0];
+      assert.equal(row.kind, 'off_air');
+      assert.equal((row.end - row.start) / 3600000, hours);
+      assert.equal(engine.parts(row.end).hour, 6);
+    }
+  }
+});

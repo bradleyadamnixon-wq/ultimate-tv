@@ -71,6 +71,8 @@ const UTV = (() => {
       )?.handles;
     if (!Array.isArray(shared) || new Set(shared.map(H)).size !== 25)
       throw Error("Invalid sports pool");
+    const sportsPool = m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles
+      .filter(handle => H(handle) !== "awaydaysfootball");
     for (const c of m.channels) {
       let n = c.channel.number;
       if (
@@ -144,6 +146,37 @@ const UTV = (() => {
       ].includes(v.kind)
     );
   }
+  const dailyChannel = number => number === "101" || number === "102";
+
+  function dailyBlocks(number, date, handles) {
+    const block = (start, end, name, mode = "daily_sports") =>
+      ({ start, end, name, mode, handles, minDurationSeconds: 30, protected: mode === "aaa_replay" });
+    const blocks = [
+      block("00:00", "06:00", "Off Air", "off_air"),
+      block("06:00", "17:00", number === "101" ? "Overtime Breakfast & Daytime" : "Overtime Extra"),
+    ];
+    if (number === "102" && dow(date) === "Mon") {
+      blocks.push(block("17:00", "19:00", "AAA Lucha Libre", "aaa_replay"),
+        block("19:00", "24:00", "Overtime Extra Evening"));
+    } else {
+      blocks.push(block("17:00", "24:00", number === "101" ? "Overtime Evening" : "Overtime Extra Evening"));
+    }
+    return blocks;
+  }
+
+  function sportsRank(video, number) {
+    if (video.sportsFlagship) return number === "101" ? 100 : -100;
+    const handle = H(video.handle);
+    const domestic = ["skysportspremierleague", "skysportsfootball", "theefl", "itvsport"];
+    if (number === "101") {
+      if (domestic.includes(handle)) return video.kind === "highlight" ? 60 : 50;
+      if (["nhl", "officialenglandcricket", "skysportscricket", "thehundred"].includes(handle)) return 40;
+      return 10;
+    }
+    if (["espnuk", "espnnl", "uefa"].includes(handle)) return 60;
+    return domestic.includes(handle) ? 10 : 40;
+  }
+
   function plan(
     m,
     vs,
@@ -159,6 +192,7 @@ const UTV = (() => {
       tasks = [],
       out = {},
       last = new Map(),
+      dailyArchives = new Set(),
       lastSeries = new Map(),
       intervals = new Map(),
       byH = new Map(),
@@ -187,6 +221,7 @@ const UTV = (() => {
     function record(p) {
       if (!p.id) return;
       for (const k of new Set([p.identity || p.id, p.id])) {
+        if (p.kind === "archive" && dailyChannel(p.channel)) dailyArchives.add(p.channel + ":" + civil(p.start) + ":" + k);
         last.set(k, Math.max(last.get(k) || 0, p.start));
         if (!intervals.has(k)) intervals.set(k, []);
         intervals.get(k).push([p.start, p.end]);
@@ -201,11 +236,13 @@ const UTV = (() => {
       .slice()
       .sort((a, b) => a.start - b.start)
       .forEach(record);
+    const sportsPool = m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles
+      .filter(handle => H(handle) !== "awaydaysfootball");
     for (const c of m.channels) {
       let n = c.channel.number;
       out[n] = [];
       for (let d = first; at(d, 0) < finish; d += D)
-        for (const b of c.week[dow(d)]) {
+        for (const b of options.dailySports && dailyChannel(n) ? dailyBlocks(n, d, sportsPool) : c.week[dow(d)]) {
           let a = Math.max(options.starts?.[n] ?? start, at(d, min(b.start))),
             z = Math.min(finish, at(d, min(b.end)));
           if (a < z) tasks.push({ c, b, n, t: a, z });
@@ -215,16 +252,18 @@ const UTV = (() => {
     function choose(q, filler, sharedFallback = false) {
       let { c, b, n, t, z } = q,
         items = [];
-      if (b.enabled === false) return;
+      if (b.enabled === false || b.mode === "off_air") return;
+      const daily = b.mode === "daily_sports" || b.mode === "aaa_replay";
+      if (daily && filler) return;
       const matchdayReview = b.mode === "matchday_review";
       if (matchdayReview && filler) return;
       const today = civil(t);
       const sundayFootball = n === "101" && dow(today) === "Sun" && !b.protected &&
         min(b.start) >= 540 && min(b.start) < 1380 && !b.seriesKey;
       const [saturday, friday] = [1, 2].map(days => new Date(today - days * D).toISOString().slice(0, 10));
-      const reserved = flagship.week[dow(today)].find(block => block.mode === "matchday_review" &&
+      const reserved = !options.dailySports && flagship.week[dow(today)].find(block => block.mode === "matchday_review" &&
         block.enabled !== false && t < at(today, min(block.end)));
-      const reservedHandles = new Set(reserved?.handles.map(H));
+      const reservedHandles = new Set(reserved?.handles?.map(H));
       const handles = filler ? c.rules.fillerHandles : sharedFallback
         ? m.networkRules.sharedPools.find(pool => pool.id === "overtime").handles : b.handles;
       const assigned = new Set(handles.map(H));
@@ -260,6 +299,14 @@ const UTV = (() => {
             if (!dep || dep.i >= cursors.get(dep.key) ||
               (intervals.get(v.afterEpisode) || []).some(([x, y]) => x <= t && y > t)) continue;
           }
+          if (daily) {
+            const archived = v.kind === "archive";
+            const previousDay = civil(Date.parse(v.published)) === today - D;
+            const aaa = H(v.handle) === "wwe" && v.kind === "full" && v.aaaReplay;
+            if (b.mode === "aaa_replay" ? !aaa && !archived : (aaa && dow(today) === "Mon")) continue;
+            if (!archived && !previousDay) continue;
+            if (n === "102" && v.sportsFlagship && !archived) continue;
+          }
           const reviewContent = ["highlight", "analysis"].includes(v.kind) &&
             [saturday, friday].includes(v.footballMatchDate);
           if (matchdayReview ? !reviewContent : reviewContent && reservedHandles.has(h)) continue;
@@ -267,7 +314,8 @@ const UTV = (() => {
             ? (v.footballMatchDate === saturday ? 2 : Number(v.footballMatchDate === friday)) : 0;
           if (!weekendPriority && !assigned.has(h)) continue;
           const previous = last.get(k);
-          if (previous !== undefined && civil(previous) === today && b.mode !== "catchup" &&
+          if (daily && v.kind === "archive" && dailyArchives.has(n + ":" + today + ":" + k)) continue;
+          if ((!daily || v.kind !== "archive") && previous !== undefined && civil(previous) === today && b.mode !== "catchup" &&
               (!weekendPriority || t - previous < 3 * 3600000)) continue;
           if (filler) {
             if (
@@ -321,6 +369,8 @@ const UTV = (() => {
       ].includes(b.mode);
       items.sort(
         (a, b) =>
+          (daily ? Number(a.v.kind === "archive") - Number(b.v.kind === "archive") ||
+            sportsRank(b.v, n) - sportsRank(a.v, n) : 0) ||
           (matchdayReview ? Number(b.v.kind === "highlight") - Number(a.v.kind === "highlight") : 0) ||
           Number(Boolean(b.weekendPriority)) - Number(Boolean(a.weekendPriority)) ||
           Number(t - a.l < 7 * D) - Number(t - b.l < 7 * D) ||
@@ -370,15 +420,15 @@ const UTV = (() => {
           }
         : {
             id: null,
-            title: "Intermission",
+            title: q.b.mode === "off_air" ? "Off Air" : "Intermission",
             start: q.t,
             end: q.z,
             block: q.b.name,
-            kind: "intermission",
+            kind: q.b.mode === "off_air" ? "off_air" : "intermission",
             protected: q.b.protected,
           };
       out[q.n].push(p);
-      record(p);
+      record({ ...p, channel: q.n });
       if (p.end < q.z) {
         q.t = p.end;
         tasks.push(q);
@@ -432,6 +482,8 @@ const UTV = (() => {
     };
   }
   return {
+    dailyChannel,
+    dailyBlocks,
     days,
     H,
     valid,

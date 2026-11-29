@@ -26,7 +26,12 @@ const {chromium} = require('playwright');
    window.YT={Player: function(f,o){setTimeout(()=>o.events.onReady({target:{playVideo(){}}}),0);return {destroy(){},getPlayerState(){return 0}};}};
    window.onYouTubeIframeAPIReady();
  `}));
- await p.addInitScript(()=>{if (window === window.top && !localStorage.getItem('ultimate-tv-v1'))localStorage.setItem('ultimate-tv-v1',JSON.stringify({key:'fixture',lastSync:Date.now()}))});
+ await p.addInitScript(() => {
+   if (window !== window.top || localStorage.getItem('ultimate-tv-v1')) return;
+   localStorage.setItem('ultimate-tv-v1', JSON.stringify({ key: 'fixture', lastSync: Date.now() }));
+   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/London' }).format(Date.now());
+   localStorage.setItem('ultimate-tv-broadcast-v2', JSON.stringify({ dailyBuilt: Date.parse(date) }));
+ });
  await p.goto(process.env.ULTIMATE_TV_TEST_URL || 'http://127.0.0.1:8765/');
  const nav=name=>p.locator('#nav button').filter({hasText:name}).click();
  await nav('Programme Catalogue');

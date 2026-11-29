@@ -352,7 +352,7 @@ document.addEventListener('change',async e=>{let t=e.target;if(t.id==='researchc
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false});$('install').onclick=async()=>{if(installEvent){await installEvent.prompt();installEvent=null;$('install').hidden=true}};if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js?v=2.0',{updateViaCache:'none'}).catch(()=>{});function tick(){$('clock').textContent=new Date().toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})}tick();setInterval(checkReminders,15000);checkReminders();setInterval(()=>{tick();if(route==='My Channels'&&!selectedChannel&&!$('modal').open&&!document.hidden)render()},30000);setInterval(()=>{if(s.key&&s.settings.auto&&!busy&&!document.hidden&&!$('modal').open&&now()-s.lastSync>6*3600000&&route!=='Multiview')sync()},60000);render();save();
 /* Broadcast uses the same official iframe, player loader, watchlist and history. */
 async function playBroadcast(programme) {
-  const { id, title, controls = '', description, offset, live, fallback } = programme;
+  const { id, title, controls = '', description, offset, live, fallback, screen = '' } = programme;
   const previousSleep = $('broadcast-player') ? $('sleep')?.value : null;
   const keepTimer = Boolean(previousSleep && +previousSleep && controls);
   clearInterval(progressTimer);
@@ -366,12 +366,12 @@ async function playBroadcast(programme) {
   const current = () => epoch === playerEpoch && $('modal').open;
   const sleep = '<label>Sleep timer <select id="sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>';
   modal(`<section id="broadcast-player"><div class="modalhead"><h2>${esc(title)}</h2><button data-act="close">Close</button></div>
-    ${controls}<p>${description}</p>
+    ${controls}${screen || `<p>${description}</p>`}
     ${id ? `<div id="playerwrap">${channelEmbed([id], offset)}</div><div class="toolbar">
       <a href="${link(id)}" target="_blank" rel="noopener">Open on YouTube ↗</a>
       <button data-act="save" data-id="${id}" id="nowsave">${s.saved.includes(id) ? '✓ Saved' : 'Save'}</button>
       <button id="resumequeue" data-act="resumequeue" hidden>▶ Continue playback</button></div>` : ''}
-    ${sleep}<p id="playstatus" role="status">${esc(fallback || 'Press play inside YouTube if playback does not start.')}</p></section>`);
+    ${sleep}<p ${screen ? 'hidden' : ''} id="playstatus" role="status">${esc(fallback || 'Press play inside YouTube if playback does not start.')}</p></section>`);
   if (keepTimer) $('sleep').value = previousSleep;
   if (!controls) setTVWide(false);
   else setTVWide(tvWide);

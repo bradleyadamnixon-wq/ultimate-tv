@@ -1,13 +1,13 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 4;
+  const SCHEDULE_REVISION = 5;
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
     archive: 'Archive', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
     premiere: 'Premiere', upcoming: 'Upcoming event', live: 'Confirmed live', unavailable: 'Unavailable',
-    filler: 'Filler', intermission: 'Intermission' };
+    off_air: 'Off Air', filler: 'Filler', intermission: 'Intermission' };
   const defaults = { videos: {}, review: {}, sources: {}, playlists: {}, quota: {}, series: [],
     config: null, schedule: null, ledger: [], aired: {}, reminders: [] };
   let state;
@@ -72,10 +72,51 @@ const Broadcast = (() => {
   }
 
   const finishAt = t => UTV.at(UTV.civil(t) + 7 * DAY, 0);
-  function schedule(rebuild = false, t = Date.now()) {
+  let updatingDay = null;
+  const updating = t => updatingDay === UTV.civil(t);
+  const sportsHandles = () => master.networkRules.sharedPools.find(pool => pool.id === 'overtime')
+    .handles.filter(handle => UTV.H(handle) !== 'awaydaysfootball');
+
+  async function updateSports(t = Date.now(), retry = false) {
+    const today = UTV.civil(t);
+    if (updatingDay !== null || (!retry && state.dailyBuilt === today)) return;
+    updatingDay = today;
+    if (app.page() === 'TV Guide') app.render();
+    try {
+      let failure = '';
+      if (app.connected()) {
+        for (const handle of sportsHandles()) {
+          try { await catalogue.scan(handle, true, UTV.at(today - DAY, 0)); }
+          catch (err) {
+            failure = 'The upload check was incomplete. Using reviewed cached uploads and archives.';
+            if (/quota|API key|permission/i.test(err.message)) break;
+          }
+        }
+      } else {
+        failure = 'YouTube is disconnected. Using reviewed cached uploads and archives.';
+      }
+      if (UTV.civil(Date.now()) !== today) return;
+      publishSports(Date.now(), failure);
+    } finally {
+      updatingDay = null;
+      if (app.page() === 'TV Guide') app.render();
+    }
+  }
+
+  function publishSports(t, notice = state.dailyNotice) {
+    const today = UTV.civil(t);
+    const preserveOnAir = state.dailyBuilt === today;
+    schedule(true, t, { rebuildSports: true, preserveOnAir });
+    state.dailyBuilt = today;
+    state.dailyNotice = notice;
+    persist();
+  }
+
+  function schedule(rebuild = false, t = Date.now(), { rebuildSports = false, preserveOnAir = false } = {}) {
     const old = state.schedule;
     rebuild ||= Boolean(old && old.revision !== SCHEDULE_REVISION);
-    if (!rebuild && old?.finish >= finishAt(t)) return old;
+    if (!rebuild && old?.day === UTV.civil(t) && old.finish >= finishAt(t)) return old;
+    const today = UTV.civil(t), tomorrow = UTV.at(today + DAY, 0);
     const starts = {};
     const preserved = {};
     const ledger = new Map(state.ledger.map(p => [p.channel + ':' + p.start, p]));
@@ -88,22 +129,28 @@ const Broadcast = (() => {
           if (p.end > t - 7 * DAY) ledger.set(n + ':' + p.start, { ...p, channel: n });
         }
       }
-      preserved[n] = rows.filter(p => p.end > t && (!rebuild ||
-        (p.start <= t && p.id && UTV.eligible(entry(p.id), t))));
+      preserved[n] = rows.filter(p => {
+        if (p.end <= t) return false;
+        if (UTV.dailyChannel(n)) return old?.revision === SCHEDULE_REVISION && old.day === today &&
+          p.start < tomorrow && ((!rebuildSports && state.dailyBuilt === today) ||
+            (preserveOnAir && p.start <= t && p.id && UTV.eligible(entry(p.id), t)));
+        return !rebuild || (p.start <= t && p.id && UTV.eligible(entry(p.id), t));
+      });
       starts[n] = preserved[n].at(-1)?.end || t;
     }
     state.ledger = [...ledger.values()].filter(p => p.end > t - 7 * DAY);
-    const prior = [...state.ledger, ...Object.values(preserved).flat()];
+    const prior = [...state.ledger, ...Object.entries(preserved).flatMap(([n, rows]) => rows.map(row => ({ ...row, channel: n })))];
     const cursors = Object.fromEntries(state.series.map(s => {
       const next = s.ids.findIndex(id => !state.aired[id]);
       return [s.key, next < 0 ? s.ids.length : next];
     }));
     const start = Math.min(...Object.values(starts));
     const next = UTV.plan(master, catalogue.list(), state.series, start, t, prior,
-      { finish: finishAt(t), starts, cursors, history: app.history() });
+      { finish: finishAt(t), starts, cursors, history: app.history(), dailySports: true });
     for (const n of Object.keys(preserved)) next.channels[n] = [...preserved[n], ...next.channels[n]];
     next.start = Math.min(t, ...Object.values(preserved).filter(rows => rows.length).map(rows => rows[0].start));
     next.revision = SCHEDULE_REVISION;
+    next.day = today;
     state.schedule = next;
     persist();
     return next;
@@ -127,14 +174,10 @@ const Broadcast = (() => {
   }
 
   function current(number, t) {
-    const events = liveEvents(t);
-    const live = events[number];
-    if (live) return { ...live, start: live.actualStart, end: Infinity, block: 'Overtime Live' };
-    const row = UTV.current(schedule(false, t), number, t);
-    if (row?.id && Object.values(events).some(event => event.id === row.id ||
-        (event.identity || event.id) === row.identity)) {
-      return { ...row, id: null, title: 'Intermission', kind: 'intermission' };
+    if (UTV.dailyChannel(number) && UTV.parts(t).hour >= 6 && updating(t)) {
+      return { kind: 'updating', title: 'Updating today’s schedule…', block: 'Overtime' };
     }
+    const row = UTV.current(schedule(false, t), number, t);
     if (row?.id && !scheduleEligible(row, t)) {
       return { ...row, title: 'Programme unavailable' };
     }
@@ -153,16 +196,21 @@ const Broadcast = (() => {
       ${button('adjacent', '‹ CH −', '-1')} ${button('adjacent', 'CH + ›', '1')}
       ${available && p.kind !== 'live' ? button('restart', 'Start over', number) : ''}
       <button data-act="tvwide">⛶ TV mode</button></div>`;
-    const description = available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
+    const closedown = p?.kind === 'off_air';
+    const loading = p?.kind === 'updating';
+    const screen = closedown ? `<div class="overtime-closedown"><span>${e(byNumber(number).channel.name.toUpperCase())}</span>
+      <strong>OFF AIR</strong><p>Back at 06:00 UK time</p>${button('tune', 'Watch Overtime Gold', '103')}</div>`
+      : loading ? '<p role="status">Checking yesterday’s uploads and preparing both channels…</p>' : '';
+    const description = closedown || loading ? '' : available ? `${e(p.block)} · ${e(p.episode || labels[p.kind])}` :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
-      controls, title: available ? p.title : 'Intermission', description,
+      controls, screen, title: available || screen ? p.title : 'Intermission', description,
       id: available ? p.id : null, offset: restart || !p || p.kind === 'live' ? 0 : (now - p.start) / 1000,
-      live: p?.kind === 'live', fallback: available ? '' : p?.id ?
+      live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
         'This programme is temporarily unavailable.' : 'No reviewed programme fits this slot.'
     });
     clearInterval(tuneTimer);
-    const key = JSON.stringify([p?.id, p?.start, Boolean(available)]);
+    const key = JSON.stringify([p?.id, p?.start, p?.kind, Boolean(available)]);
     tuneTimer = setInterval(() => {
       if (!document.getElementById('broadcast-player')) {
         clearInterval(tuneTimer);
@@ -170,7 +218,7 @@ const Broadcast = (() => {
       }
       const t = Date.now(), next = current(number, t);
       const eligible = next?.id && (next.kind === 'live' || scheduleEligible(next, t));
-      if (JSON.stringify([next?.id, next?.start, Boolean(eligible)]) !== key) tune(number);
+      if (JSON.stringify([next?.id, next?.start, next?.kind, Boolean(eligible)]) !== key) tune(number);
     }, 1000);
   }
 
@@ -188,7 +236,7 @@ const Broadcast = (() => {
       return `<article class="panel"><h2>${e(n + ' · ' + c.channel.name)}</h2>
         <p><b>On Now</b> ${e(on?.title || 'Intermission')} · ${e(on?.block || '')}
         ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}
-        <p><b>Up Next</b> ${e(on?.kind === 'live' ? 'Scheduled programming resumes after the event' : upcoming?.title || 'Intermission')}</p>
+        <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at 06:00 UK time' : on?.kind === 'updating' ? 'Lineup pending' : upcoming?.title || 'Intermission')}</p>
         ${button('tune', 'Tune in', n)}</article>`;
     });
     const rows = p.channels[channel].filter(row => row.end > start && row.start < end);
@@ -197,7 +245,7 @@ const Broadcast = (() => {
       ${row.id ? ' · ' + e([labels[row.kind], row.episode].filter(Boolean).join(' · ')) : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
         'Remove reminder' : 'Remind me', channel + ':' + row.start) : ''}</li>`).join('');
-    return `<h1>TV Guide</h1><div class="broadcast-grid">${lines.join('')}</div>
+    return `<h1>TV Guide</h1>${state.dailyBuilt === UTV.civil(now) && state.dailyNotice ? `<p role="status">${e(state.dailyNotice)} ${button('retrySports', 'Retry sports update')}</p>` : ''}<div class="broadcast-grid">${lines.join('')}</div>
       <h2>Seven-day guide</h2><div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
@@ -209,6 +257,17 @@ const Broadcast = (() => {
     const c = byNumber(channel);
     const pool = creatorPool(c);
     const blocks = c.week[directorDay];
+    if (UTV.dailyChannel(channel)) {
+      const today = UTV.civil(Date.now());
+      const monday = today - UTV.days.indexOf(UTV.dow(today)) * DAY;
+      const blocks = UTV.dailyBlocks(channel, monday + UTV.days.indexOf(directorDay) * DAY, pool);
+      return `<h1>Programme Director</h1>
+        <div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
+        <select aria-label="Day" data-field="directorDay">${UTV.days.map(d => option(d, d, directorDay)).join('')}</select></div>
+        <p>Overtime builds these windows from yesterday’s approved uploads and archive programmes. Flag lead stories and full AAA episodes in Programme Catalogue.</p>
+        <ol class="broadcast-guide">${blocks.map(b =>
+          `<li><time>${e(b.start)}–${e(b.end)}</time> ${e(b.name)}</li>`).join('')}</ol>`;
+    }
     return `<h1>Programme Director</h1>
       <div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="directorDay">${UTV.days.map(d => option(d, d, directorDay)).join('')}</select>
@@ -249,6 +308,7 @@ const Broadcast = (() => {
       <div class="toolbar"><select aria-label="Creator" data-field="selectedCreator">
       ${option('', 'All creators', selectedCreator)}${creators().map(c => option(c.handle, c.name, selectedCreator)).join('')}</select>
       ${button('scan', 'Sync creator')}${button('scanAll', 'Sync network')}${button('discover', 'Find official playlists')}</div>
+      <div class="toolbar">${button('publishSports', 'Update today’s sports guide')}</div>
       <div class="toolbar"><label>Official playlist <select data-field="playlist">
       ${option('', 'Select playlist', selectedPlaylist)}${sourcePlaylists.map(p => option(p.id, p.title + ' · ' + p.count, selectedPlaylist)).join('')}</select></label>
       <label>Or playlist ID <input data-field="playlistId"></label>${button('readPlaylist', 'Load playlist / next page')}</div>
@@ -272,7 +332,9 @@ const Broadcast = (() => {
         ${aliases.length ? '<p>Matching titles from other creators: ' + e(aliases.map(row => '@' + row.handle).join(', ')) + '</p>' : ''}
         ${input('Spoiler embargo episode ID', 'afterEpisode', editing.afterEpisode || '')}
         ${input('Football match date (for highlights or analysis)', 'footballMatchDate', editing.footballMatchDate || '', 'date')}
-        <p>Use the verified match date in UK time. Sunday’s Overtime Sports 1 prioritises Saturday and Friday match highlights.</p>
+        <p>Use the verified match date in UK time. Overtime’s daily cutoff uses the upload date.</p>
+        <label><input name="sportsFlagship" type="checkbox" ${editing.sportsFlagship ? 'checked' : ''}> Flagship sports highlights (Sports 1)</label>
+        ${UTV.H(editing.handle) === 'wwe' ? `<label><input name="aaaReplay" type="checkbox" ${editing.aaaReplay ? 'checked' : ''}> Full AAA episode (Sports 2 weekly replay)</label>` : ''}
         ${input('Live priority (0–100)', 'priority', editing.priority || 0, 'number')}
         <label><input name="approved" type="checkbox" ${editing.approved ? 'checked' : ''}> Individually reviewed and suitable for broadcast</label>
         <button type="submit">Save review</button></form>` : ''}
@@ -304,7 +366,7 @@ const Broadcast = (() => {
       const next = s.ids.findIndex(id => !finished(id, t));
       return [s.key, next < 0 ? s.ids.length : next];
     }));
-    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors });
+    const plan = UTV.plan(master, rows, series, start, t, [], { history: app.history(), cursors, dailySports: true });
     const byTime = Object.values(plan.channels).flat().filter(row => row.id).sort((a, b) => a.start - b.start);
     const invalid = series.filter(s => {
       let expected = cursors[s.key];
@@ -386,7 +448,13 @@ const Broadcast = (() => {
         if (footballMatchDate && footballMatchDate > new Intl.DateTimeFormat('sv-SE', {
           timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit'
         }).format(Date.now())) throw Error('Enter the date of a match that has already taken place.');
-        state.review[row.id] = { footballMatchDate, approved: data.has('approved'), kind, identity: identity || row.id,
+        const sportsFlagship = data.has('sportsFlagship');
+        const aaaReplay = data.has('aaaReplay');
+        if (sportsFlagship && (kind !== 'highlight' || !sportsHandles().some(h => UTV.H(h) === UTV.H(row.handle)))) {
+          throw Error('Flagship sports coverage requires highlights from an Overtime source.');
+        }
+        if (aaaReplay && (kind !== 'full' || UTV.H(row.handle) !== 'wwe')) throw Error('AAA replay requires a full WWE episode.');
+        state.review[row.id] = { sportsFlagship, aaaReplay, footballMatchDate, approved: data.has('approved'), kind, identity: identity || row.id,
           priority, afterEpisode };
         selectedVideo = '';
         schedule(true);
@@ -452,6 +520,12 @@ const Broadcast = (() => {
     const { broadcast: task, value: id } = control.dataset;
     try {
       switch (task) {
+        case 'retrySports': await updateSports(Date.now(), true); return;
+        case 'publishSports':
+          if (updating(Date.now())) throw Error('Wait for the upload check to finish before updating the guide.');
+          publishSports(Date.now());
+          app.notice('Today’s remaining sports schedule was updated from the reviewed catalogue.');
+          break;
         case 'legacy': app.go('My Channels'); return;
         case 'tune': tune(id); return;
         case 'restart': tune(id, true); return;
@@ -540,21 +614,10 @@ const Broadcast = (() => {
   function tick() {
     if (!master) return;
     const t = Date.now();
-    const on = schedule(false, t);
-    let changed = false;
-    for (const [n, event] of Object.entries(liveEvents(t))) {
-      for (const row of on.channels[n]) {
-        if (row.start > t) break;
-        if (row.id && row.end > event.actualStart && !row.interrupted) {
-          row.interrupted = true;
-          changed = true;
-        }
-      }
+    schedule(false, t);
+    if (state.dailyBuilt !== UTV.civil(t) && updatingDay === null) {
+      updateSports(t).catch(error => app.notice(error.message));
     }
-    if (changed) persist();
-    const activeLive = Object.keys(liveEvents(t)).sort().join(',');
-    if (state.activeLive && !activeLive) schedule(true, t);
-    state.activeLive = activeLive;
     const due = state.reminders.filter(r => r.start <= t);
     if (due.length) {
       state.reminders = state.reminders.filter(r => r.start > t);
@@ -566,7 +629,7 @@ const Broadcast = (() => {
     if (t - lastNow >= 60000 && !document.hidden) {
       lastNow = t;
       if (app.page() === 'TV Guide' && !joined) app.render();
-      if (!app.connected()) return;
+      if (!app.connected() || updatingDay !== null) return;
       const pending = catalogue.list().filter(v => v.approved && v.kind === 'premiere' && v.state !== 'none').map(v => v.id);
       catalogue.refreshReviewed(true).then(() => catalogue.refreshReviewed()).then(async () => {
         if (pending.some(id => UTV.eligible(entry(id), Date.now()))) schedule(true);
