@@ -37,7 +37,6 @@ const manifest = require('../network-catalogue.json');
     });
     await page.goto(process.env.ULTIMATE_TV_TEST_URL || 'http://127.0.0.1:8765/');
     await page.getByRole('button', { name: 'Review programmes' }).click();
-    if (!automatic) await page.getByRole('button', { name: 'Find programmes' }).click();
     await page.getByRole("status").filter({ hasText: "Scan finished." }).waitFor();
     const card = page.locator('#network-review article');
     if (!automatic) {

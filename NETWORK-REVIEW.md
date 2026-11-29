@@ -16,6 +16,22 @@ The seven-station guide now reads the v0.18 register. The legacy storage keys an
 | `tools/network-simulation.cjs`, `tools/publish-network-catalogue.cjs` | Research simulation and review-to-release workflow |
 | `tests`, `NETWORK-SIMULATION.md` | Regression tests and seven-day results |
 
+## First-run bootstrap
+
+The browser previously relied on an empty production catalogue and checked eligibility against a clock anchored by a simulation date. The published manifest contained zero cleared editions. The browser also treated the time metadata was checked as part of Midnight Lock, which prevented a verified Saturday upload discovered on Sunday from entering Sunday’s schedule.
+
+An empty day now triggers an immediate scan with a connected API key, even when routine auto-refresh is off. It checks up to 50 recent uploads per registered source and revalidates up to 32 real research IDs per source against the official API. The manifest includes 839 seed IDs across 67 sources. All 75 sources still get a playlist scan. Seed IDs provide leads and have no approval status. The same-day exception applies only to rule-qualified editions checked on that UK date by bootstrap or maintenance and uploaded strictly before that date’s UK midnight. Restriction checks and manual review policies still apply. Schedule generation derives its start from UK civil dates and approved editions. The fixed 30 November date remains a simulation fixture only.
+
+The scheduler saves the resulting plan, re-renders the guide and resolves tuning offsets from each actual scheduled start time. The maintenance cycle switches at 04:00 UK time while the app is open. The guide reports how many stations have any programming that day and gives slot-by-slot diagnostics. A fresh browser needs a usable YouTube Data API key to verify uploads.
+
+The real acceptance test uses a fresh Chromium context, the actual YouTube API and official embeds. Run it during the common operating window with the key configured privately in the environment. It fails if a station lacks a programme at tune-in or its player never reports PLAYING.
+
+```sh
+node tests/browser-real-bootstrap.cjs
+```
+
+It requires `ULTIMATE_TV_TEST_URL`, `UTV_YOUTUBE_API_KEY` and optionally `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. Playback acceptance is pending a usable API connection in the fresh test browser. Seed counts and mechanical tests do not demonstrate playback.
+
 ## Autonomous catalogue
 
 The research export seeds the classification and historical investigation. It is not a video allowlist. The runtime register defines the commissioned formats, sources and slots. The published file supplies a shared seed and hand-reviewed exceptions. The previous browser workflow wrote new finds to a review list without a route into the schedule. The discovery path now admits strong rule matches directly into the local catalogue and sends uncertain suggested matches to **Settings → Programme Review**.

@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const engine = require('../approved-network.js');
 const UTV = require('../broadcast-engine.js');
 const register = require('../programme-register.json');
-const { EPOCH, DAY } = engine;
+const { DAY } = engine;
+const EPOCH = Date.UTC(2026, 10, 30);
 const compiled = engine.compile(register);
 const { parents, creators, programmes } = compiled;
 assert.equal(creators.size, 75);
@@ -43,7 +44,7 @@ const network = { ...compiled, definitions, programmes: new Map(), blocks: new M
 const second = make(2, { matches: ['second'], duration: 10800 });
 const episode = (number, suffix) => make(suffix, { duration: 3600, matches: ['classic'],
   sequence: { run: 'one', track: 'classic', position: number, verified: true } });
-const result = engine.plan(network, [first, second, episode(1, 3), episode(2, 4)], { days: 3 });
+const result = engine.plan(network, [first, second, episode(1, 3), episode(2, 4)], { firstDay: EPOCH, days: 3 });
 const plays = result.channels['101'].filter(row => row.id);
 assert.deepEqual(plays.map(row => row.id.slice(-1)), ['1','2','1','3','4']);
 assert.equal(plays[1].start, EPOCH + 22 * 3600000 + 4000);
@@ -53,15 +54,15 @@ assert.equal(plays[2].start, EPOCH + DAY + 6 * 3600000);
 assert.equal(plays[2].catchup, true);
 assert.equal(result.channels['102'].some(row => row.id), false);
 assert.equal(result.channels['101'].find(row => row.kind === 'ident').end - plays[0].end, 4000);
-assert.equal(engine.plan(network, [episode(2, 4)], { days: 3 }).ledger.length, 0);
-assert.deepEqual(engine.plan(network, [first, second, episode(1, 3), episode(2, 4)], { days: 3 }), result);
+assert.equal(engine.plan(network, [episode(2, 4)], { firstDay: EPOCH, days: 3 }).ledger.length, 0);
+assert.deepEqual(engine.plan(network, [first, second, episode(1, 3), episode(2, 4)], { firstDay: EPOCH, days: 3 }), result);
 const tooLong = { ...second, duration: 9 * 3600 };
-assert.equal(engine.plan(network, [first, tooLong], { days: 1 }).ledger.length, 1);
+assert.equal(engine.plan(network, [first, tooLong], { firstDay: EPOCH, days: 1 }).ledger.length, 1);
 
 const archiveDef = { id: 'vault', handle, channel: '101', name: 'Vault', mode: 'archive' };
 const archiveNetwork = { ...network, parents: new Map(), programmes: new Map([['vault', archiveDef]]) };
 const vault = make(5, { matches: ['vault'], duration: 1800 });
-const archive = engine.plan(archiveNetwork, [vault], { days: 3 }).channels['101'].filter(row => row.id);
+const archive = engine.plan(archiveNetwork, [vault], { firstDay: EPOCH, days: 3 }).channels['101'].filter(row => row.id);
 assert.deepEqual(archive.map(row => row.kind), ['archive', 'archive_repeat', 'archive_repeat']);
 assert.equal(new Set(archive.map(row => row.broadcastDate)).size, archive.length);
 
@@ -103,13 +104,28 @@ const hundred = creators.get('thehundred');
 const seasonal = classify({ ...highlight, id: 'FIXTURE0009',
   snippet: { ...highlight.snippet, channelId: hundred.channelId, title: 'The Hundred | Match Highlights' } }, hundred);
 assert.ok(seasonal.matches.includes('the-hundred-tonight'));
-const onAir = engine.plan(compiled, [qualified, gameReview, seasonal], { days: 1 }).channels['101'];
+const onAir = engine.plan(compiled, [qualified, gameReview, seasonal], { firstDay: EPOCH, days: 1 }).channels['101'];
 const breakfast = onAir.filter(row => row.programmeId === 'nhl-breakfast' && !row.catchup);
 assert.deepEqual(breakfast.map(row => row.id), [qualified.id, gameReview.id]);
 assert.ok(onAir.some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
-assert.equal(engine.plan(compiled, [], { days: 1 }).unavailable.some(row =>
+assert.equal(engine.plan(compiled, [], { firstDay: EPOCH, days: 1 }).unavailable.some(row =>
   row.id === 'the-hundred-tonight' && row.reason.includes('Seasonal')), true);
 const resumed = engine.plan(network, [episode(2, 4)], { firstDay: EPOCH + DAY, days: 2,
   episodeHistory: { 'classic:classic:one': { next: 2, broadcastDate: '2026-11-30' } } });
 assert.deepEqual(resumed.channels['101'].filter(row => row.id).map(row => row.id), ['FIXTURE0004']);
 console.log('PASS programme-rule qualification, automatic NHL and seasonal selection, metadata restrictions and saved episode progression');
+
+const sunday = Date.UTC(2026, 10, 29);
+const sundayCheck = '2026-11-29T19:00:00Z';
+const yesterday = classify({ ...highlight,
+  snippet: { ...highlight.snippet, publishedAt: '2026-11-28T23:59:59Z' }
+});
+const bootstrap = { ...yesterday, checkedAt: sundayCheck, approvedAt: sundayCheck, admissionCutoff: sunday };
+assert.equal(engine.eligible(bootstrap, sunday), true);
+assert.equal(engine.eligible({ ...bootstrap, publishedAt: '2026-11-29T00:00:00Z' }, sunday), false);
+assert.equal(engine.eligible({ ...bootstrap, uk: false }, sunday), false);
+assert.equal(engine.eligible({ ...bootstrap, clearance: undefined, reviewed: true }, sunday), false);
+assert.equal(engine.eligible({ ...bootstrap, admissionCutoff: null }, sunday), false);
+assert.ok(engine.plan(compiled, [bootstrap], { firstDay: sunday, days: 1 }).channels['101'].some(row =>
+  row.programmeId === 'nhl-breakfast' && row.broadcastDate === '2026-11-29'));
+console.log('PASS same-day bootstrap preserves UK Midnight Lock and metadata restrictions');

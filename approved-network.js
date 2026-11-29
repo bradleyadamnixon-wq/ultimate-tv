@@ -3,7 +3,6 @@ const ApprovedNetwork = (() => {
   const time = typeof UTV === 'undefined' ? require('./broadcast-engine.js') : UTV;
   const DAY = 86400000;
   const TRANSITION = 4000;
-  const EPOCH = Date.UTC(2026, 10, 30);
   const key = value => String(value || '').toLowerCase();
   const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
   const text = value => String(value || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -217,9 +216,11 @@ const ApprovedNetwork = (() => {
         (v.flags || []).some(flag => ['short', 'suspected-short', 'promotion'].includes(flag))) return false;
     if (proxy) return v.disposition !== 'excluded';
     const checked = timestamp(v.checkedAt);
+    const admittedToday = v.clearance === 'programme-rule' && v.admissionCutoff === cutoff &&
+      checked >= cutoff && time.at(time.civil(checked), 0) === cutoff;
     return v.public === true && v.ageAppropriate === true && cleared(v) &&
-      Number.isFinite(checked) && checked < cutoff && cutoff - timestamp(v.verifiedAt || v.checkedAt) < 30 * DAY &&
-      timestamp(v.approvedAt) < cutoff;
+      Number.isFinite(checked) && cutoff - timestamp(v.verifiedAt || v.checkedAt) < 30 * DAY &&
+      (admittedToday || checked < cutoff && timestamp(v.approvedAt) < cutoff);
   }
 
   function supports(v, def, network) {
@@ -240,7 +241,7 @@ const ApprovedNetwork = (() => {
     return sequence.run;
   }
 
-  function plan(network, catalogue, { firstDay = EPOCH, days = 7, proxy = false, history = [], cursors: initial = {}, episodeHistory = {}, visibleFrom = firstDay } = {}) {
+  function plan(network, catalogue, { firstDay = time.civil(Date.now()), days = 7, proxy = false, history = [], cursors: initial = {}, episodeHistory = {}, visibleFrom = firstDay } = {}) {
     const out = Object.fromEntries(network.channels.map(c => [c.number, []]));
     const ledger = [...history];
     const last = new Map();
@@ -360,7 +361,7 @@ const ApprovedNetwork = (() => {
       }
 
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
-        [...network.programmes.values()].filter(p => p.channel === number && /archive|dynamic|flexible_time_sensitive/.test(p.mode) && !p.premiere)]));
+        [...network.programmes.values()].filter(p => p.channel === number && /archive|dynamic|^flexible/.test(p.mode) && !p.premiere)]));
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
         const start = q.cursor + (q.previous ? TRANSITION : 0);
@@ -478,6 +479,6 @@ const ApprovedNetwork = (() => {
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 
-  return { compile, candidates, classifyUpload, cleared, duration, eligible, plan, opening, EPOCH, DAY };
+  return { compile, candidates, classifyUpload, cleared, duration, eligible, plan, opening, DAY };
 })();
 if (typeof module !== 'undefined') module.exports = ApprovedNetwork;
