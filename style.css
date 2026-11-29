@@ -138,3 +138,20 @@
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
 }
+
+#modalbody:fullscreen {
+  overflow: auto;
+  padding: 1rem;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: #090f1d;
+}
+#modalbody:fullscreen .player {
+  height: min(76dvh, 56.25vw);
+  min-height: 0;
+}
+#modalbody:fullscreen .station-ident { min-height: 65dvh; }

@@ -214,22 +214,22 @@ const Broadcast = (() => {
     return row;
   }
 
-  function tune(number, restart = false) {
+  function tune(number, restart = false, transition = null) {
     if (!byNumber(number)) return;
     channel = number;
     const now = Date.now();
-    const p = current(number, now);
+    const p = transition || current(number, now);
     const row = p?.id && entry(p.id);
     const available = row && (p.kind === 'live' || scheduleEligible(p, now));
     joined = true;
     const controls = `<div class="tvremote">${channelLogo(number)}<label>Channel <select data-field="tuner">${guideChannels(number)}</select></label>
       ${button('adjacent', '‹ CH −', '-1')} ${button('adjacent', 'CH + ›', '1')}
       ${available && p.kind !== 'live' ? button('restart', 'Start over', number) : ''}
-      <button data-act="tvwide">⛶ TV mode</button></div>`;
+      <button data-act="broadcastfull">⛶ Full screen</button></div>`;
     const closedown = p?.kind === 'off_air';
     const loading = p?.kind === 'updating';
     const ident = p?.kind === 'ident';
-    const upcoming = ident && schedule(false, now).channels[number].find(row => row.start === p.end && row.id);
+    const upcoming = ident && (p.upcoming || schedule(false, now).channels[number].find(row => row.start === p.end && row.id));
     const screen = ident ? `<div class="station-ident">
       <span class="station-ident-logo">${channelLogo(number)}</span>
       ${upcoming ? `<p><b>Up next</b> ${e(upcoming.title)}</p>` : ''}</div>`
@@ -253,7 +253,17 @@ const Broadcast = (() => {
       }
       const t = Date.now(), next = current(number, t);
       const eligible = next?.id && (next.kind === 'live' || scheduleEligible(next, t));
-      if (JSON.stringify([next?.id, next?.start, next?.kind, Boolean(eligible)]) !== key) tune(number);
+      if (transition && t < transition.end && eligible && next.start === transition.upcoming.start) return;
+      if (JSON.stringify([next?.id, next?.start, next?.kind, Boolean(eligible)]) === key) return;
+      // A throttled tab may wake after a scheduled ident. A direct handover can
+      // also occur where the next full programme left no room for an ident.
+      if ((available || p?.kind === 'intermission') && eligible && next.start !== p.start) {
+        tune(number, false, {
+          id: null, kind: 'ident', title: 'Station ident', block: next.block,
+          start: t, end: Math.min(t + 4000, next.end), upcoming: next
+        });
+      } else tune(number);
+
     }, 1000);
   }
 

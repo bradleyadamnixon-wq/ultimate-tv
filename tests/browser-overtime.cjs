@@ -88,7 +88,19 @@ const { chromium } = require('playwright');
     assert.equal(await subscriptions.locator('#broadcast-player iframe').count(), 0);
     await subscriptions.clock.setFixedTime(signOn + 16 * 60000 + 4000);
     await subscriptions.locator('#broadcast-player iframe[src*="TEST0000113"]').waitFor();
-    console.log('PASS synced sports playback, station ident and automatic tune into the next video');
+    await subscriptions.getByRole('button', { name: 'Close', exact: true }).click();
+    await subscriptions.clock.setFixedTime(signOn + 15 * 60000);
+    await channelList.locator('[data-value="101"]').click();
+    await subscriptions.getByRole('button', { name: 'Full screen', exact: false }).click();
+    await subscriptions.waitForFunction(() => document.fullscreenElement?.id === 'modalbody');
+    const afterIdent = signOn + 16 * 60000 + 6000;
+    await subscriptions.clock.setFixedTime(afterIdent);
+    await subscriptions.locator('.station-ident').waitFor();
+    assert.equal(await subscriptions.evaluate(() => document.fullscreenElement?.id), 'modalbody');
+    await subscriptions.clock.setFixedTime(afterIdent + 4000);
+    await subscriptions.locator('#broadcast-player iframe[src*="TEST0000113"]').waitFor();
+    assert.equal(await subscriptions.evaluate(() => document.fullscreenElement?.id), 'modalbody');
+    console.log('PASS scheduled and late station idents, automatic tune and uninterrupted app fullscreen');
 
   } finally {
     await browser.close();
