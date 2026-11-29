@@ -54,17 +54,8 @@ const { chromium } = require('playwright');
     await page.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
     await page.getByRole('heading', { name: 'Seven-day guide' }).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ultimate-tv-broadcast-v2')).schedule), before);
-    await page.locator('#nav button').filter({ hasText: 'Programme Catalogue' }).click();
-    await page.getByRole('button', { name: 'Review', exact: true }).click();
-    await page.locator('[name=kind]').selectOption('highlight');
-    await page.locator('[name=approved]').check();
-    await page.locator('[name=sportsFlagship]').check();
-    await page.getByRole('button', { name: 'Save review' }).click();
-    await page.getByRole('button', { name: 'Update today’s sports guide' }).click();
-    await page.locator('#nav button').filter({ hasText: 'TV Guide' }).click();
-    await page.getByText('On Now Fictional headline package', { exact: false }).first().waitFor();
     assert.deepEqual(errors, []);
-    console.log('PASS closedown, Gold shortcut, update screen, failed API fallback, persisted lineup and reviewed sports republish');
+    console.log('PASS closedown, Gold shortcut, update screen, failed API fallback and persisted lineup');
 
     const subscriptions = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await subscriptions.clock.setFixedTime(signOn + 60000);

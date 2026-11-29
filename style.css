@@ -69,3 +69,40 @@
   .broadcast-channel-list > article > p { grid-column: 1; }
   .broadcast-channel-list button { grid-column: 2; grid-row: 1 / 4; }
 }
+
+.broadcast-station {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+.broadcast-station-number {
+  color: var(--muted);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.channel-logo {
+  --station-color: #a8b6d1;
+  display: inline-grid;
+  align-content: center;
+  width: 6.1rem;
+  min-height: 2.45rem;
+  flex-shrink: 0;
+  padding: .25rem .45rem;
+  border: 1px solid var(--station-color);
+  border-inline-start-width: 4px;
+  border-radius: .2rem;
+  background: #0c1424;
+  color: #fff;
+  font: 800 .67rem/1.05 system-ui, sans-serif;
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+.channel-logo strong { margin-top: .14rem; color: var(--station-color); font-size: .89rem; }
+.channel-logo-101 { --station-color: #71aaff; }
+.channel-logo-102 { --station-color: #b99bff; }
+.channel-logo-103 { --station-color: #ffd27a; }
+.channel-logo-201 { --station-color: #51e1c1; }
+.channel-logo-301 { --station-color: #b2ea79; }
+.channel-logo-401 { --station-color: #ffb483; }
+.channel-logo-402 { --station-color: #ff94bd; }
+.channel-logo-501 { --station-color: #75dcf2; }

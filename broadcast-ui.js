@@ -26,6 +26,21 @@ const Broadcast = (() => {
   const option = (value, label, selected) => `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
   const button = (action, label, id = '') => `<button data-broadcast="${action}" data-value="${e(id)}">${e(label)}</button>`;
   const input = (label, field, value, type = 'text') => `<label>${e(label)}<input name="${field}" type="${type}" value="${e(value)}"></label>`;
+  const stationMarks = {
+    '101': ['OVERTIME', 'SPORTS 1'],
+    '102': ['OVERTIME', 'SPORTS 2'],
+    '103': ['OVERTIME', 'GOLD'],
+    '201': ['DETOUR', 'TV'],
+    '301': ['SAVE', 'POINT'],
+    '401': ['LAUGH', 'TRACK'],
+    '402': ['THE CHAOS', 'ROOM'],
+    '501': ['TIME', 'MACHINE']
+  };
+  const channelLogo = number => {
+    const [top, bottom] = stationMarks[number];
+    return `<span class="channel-logo channel-logo-${number}" aria-hidden="true">
+      <span>${top}</span><strong>${bottom}</strong></span>`;
+  };
   const guideChannels = selected => master.channels.map(c => option(room(c), c.channel.number + ' · ' + c.channel.name, selected)).join('');
   const path = id => 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
   const normalizedTitle = title => title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -207,7 +222,7 @@ const Broadcast = (() => {
     const row = p?.id && entry(p.id);
     const available = row && (p.kind === 'live' || scheduleEligible(p, now));
     joined = true;
-    const controls = `<div class="tvremote"><label>Channel <select data-field="tuner">${guideChannels(number)}</select></label>
+    const controls = `<div class="tvremote">${channelLogo(number)}<label>Channel <select data-field="tuner">${guideChannels(number)}</select></label>
       ${button('adjacent', '‹ CH −', '-1')} ${button('adjacent', 'CH + ›', '1')}
       ${available && p.kind !== 'live' ? button('restart', 'Start over', number) : ''}
       <button data-act="tvwide">⛶ TV mode</button></div>`;
@@ -222,7 +237,7 @@ const Broadcast = (() => {
       controls, screen, title: available || screen ? p.title : 'Intermission', description,
       id: available ? p.id : null, offset: restart || !p || p.kind === 'live' ? 0 : (now - p.start) / 1000,
       live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
-        'This programme is temporarily unavailable.' : 'No reviewed programme fits this slot.'
+        'This programme is temporarily unavailable.' : 'No playable programme fits this slot.'
     });
     clearInterval(tuneTimer);
     const key = JSON.stringify([p?.id, p?.start, p?.kind, Boolean(available)]);
@@ -248,7 +263,8 @@ const Broadcast = (() => {
       const upcoming = p.channels[n].find(row => row.start > now);
       const progress = on && Number.isFinite(on.end) ?
         `<progress max="${on.end - on.start}" value="${now - on.start}" aria-label="Current programme progress"></progress>` : '';
-      return `<article class="panel"><h2>${e(n + ' · ' + c.channel.name)}</h2>
+      return `<article class="panel"><h2 class="broadcast-station" aria-label="${e(n + ' · ' + c.channel.name)}">
+        ${channelLogo(n)}<span class="broadcast-station-number" aria-hidden="true">${e(n)}</span></h2>
         <div class="broadcast-on-now"><p><b>On Now</b> ${e(on?.title || 'Intermission')} · ${e(on?.block || '')}
         ${on?.kind === 'live' ? ' · Confirmed live' : ''}</p>${progress}</div>
         <p><b>Up Next</b> ${e(on?.kind === 'off_air' ? 'Back at 06:00 UK time' : on?.kind === 'updating' ? 'Lineup pending' : upcoming?.title || 'Intermission')}</p>
@@ -257,7 +273,7 @@ const Broadcast = (() => {
     const hasProgrammes = Object.values(p.channels).some(rows => rows.some(row => row.id && row.end > now));
     const setup = !hasProgrammes ? `<section class="panel"><h2>Fill your TV Guide</h2>
       <p>Import your subscriptions in Sources, then tap Refresh to build the guide from playable uploads.</p>
-      <div class="toolbar"><button data-act="go" data-id="Sources">Sources</button> ${button('legacy', 'My channels')}</div></section>` : '';
+      <div class="toolbar"><button data-act="go" data-id="Sources">Sources</button></div></section>` : '';
     const rows = p.channels[channel].filter(row => row.end > start && row.start < end);
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
       <strong>${e(row.title)}</strong> · ${e(row.block)}
@@ -268,7 +284,7 @@ const Broadcast = (() => {
       <h2>Seven-day guide</h2><div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
-      <span>UK time</span>${hasProgrammes ? button('legacy', 'My channels') : ''}</div>
+      <span>UK time</span></div>
       <ol class="broadcast-guide">${timetable || '<li>No remaining slots for this day.</li>'}</ol>`;
   }
 
@@ -425,8 +441,7 @@ const Broadcast = (() => {
   }
 
   function render(page) {
-    if (!master) return '<p role="status">' + e(error || 'Loading master programming…') + '</p>' +
-      (page === 'TV Guide' ? button('legacy', 'My channels') : '');
+    if (!master) return '<p role="status">' + (error ? e(error) : 'Loading TV Guide…') + '</p>';
     return ({ 'TV Guide': guide, 'Programme Director': director, 'Programme Catalogue': catalogueView,
       'Schedule Simulator': simulator })[page]();
   }
