@@ -16,7 +16,11 @@ The seven-station guide now reads the v0.18 register. The legacy storage keys an
 | `tools/network-simulation.cjs`, `tools/publish-network-catalogue.cjs` | Research simulation and review-to-release workflow |
 | `tests`, `NETWORK-SIMULATION.md` | Regression tests and seven-day results |
 
-## Catalogue workflow
+## In-app review
+
+Open **TV Guide → Review programmes**, or **Settings → Programme Review**. **Find programmes** checks up to 12 recent uploads from each of the 75 registered sources, including uploads covered by the seed research. It takes up to 100 YouTube API calls before errors or missing playlists, and uses your saved key. The queue shows candidates that pass metadata checks and have supported programme matches. Open the official YouTube link to watch an item, check its suitability and match, then select **Approve**. Approved items are stored in this browser and can air when an eligible slot comes up from the following UK broadcast day. **Skip** hides a candidate for 29 days. Sequential, conditional and marathon approvals still use the shared publisher.
+
+## Shared catalogue workflow
 
 Run the simulation with Node 20 or later. It creates the candidate catalogue, per-station timelines, strict and proxy metrics and an initial empty release file in an output directory. Keep the raw and classified research out of the public GitHub Pages branch.
 
