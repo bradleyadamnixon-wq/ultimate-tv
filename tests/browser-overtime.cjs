@@ -40,7 +40,7 @@ const manifest = require('../network-catalogue.json');
     await page.clock.setFixedTime(signOn + 60000);
     await tune();
     await page.locator('.station-ident').getByText('Intermission').waitFor();
-    await page.locator('.station-ident').getByText('NHL Breakfast', { exact: false }).waitFor();
+    await page.locator('.station-ident .ident-preview').getByText('NHL Breakfast', { exact: false }).waitFor();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.clock.setFixedTime(signOn + 31 * 60000);
     await tune();

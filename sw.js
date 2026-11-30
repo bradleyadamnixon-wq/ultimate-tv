@@ -1,9 +1,9 @@
-const CACHE = 'ultimate-tv-shell-v2.0-sports-one-highlights';
+const CACHE = 'ultimate-tv-shell-v2.0-station-idents';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
   './data.js', './research-export.js', './broadcast-engine.js', './programme-catalogue.js',
-  './broadcast-ui.js', './approved-network.js', './programme-register.json', './network-catalogue.json', './master-programming.json', './manifest.webmanifest',
+  './broadcast-ui.js', './station-ident.js', './ident-manifest.json', './approved-network.js', './programme-register.json', './network-catalogue.json', './master-programming.json', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'
 ].map(path => new URL(path, SCOPE).href);
 const urls = new Set(SHELL);
@@ -26,7 +26,9 @@ self.addEventListener('fetch', event => {
   if (url.origin !== SCOPE.origin) return;
   const appNavigation = request.mode === 'navigate' &&
     (url.pathname === SCOPE.pathname || url.pathname === new URL('index.html', SCOPE).pathname);
-  if (!appNavigation && !urls.has(url.href)) return;
+  const soundtrack = /^audio\/(101|102|103|201|301|401|501)-(sting|loop|full)\.mp3$/.test(url.pathname.slice(SCOPE.pathname.length)) &&
+    url.pathname.startsWith(SCOPE.pathname) && !request.headers.has('range');
+  if (!appNavigation && !soundtrack && !urls.has(url.href)) return;
   event.respondWith(caches.open(CACHE).then(async cache => {
     const cached = await cache.match(appNavigation ? SHELL[1] : request);
     if (url.href === new URL('network-catalogue.json', SCOPE).href) {
@@ -38,6 +40,9 @@ self.addEventListener('fetch', event => {
         }
       } catch {}
     }
-    return cached || fetch(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (soundtrack && response.ok) await cache.put(request, response.clone()).catch(() => {});
+    return response;
   }));
 });
