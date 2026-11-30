@@ -403,7 +403,7 @@ if (appFullscreen && document.fullscreenEnabled && document.documentElement.requ
 document.addEventListener('fullscreenchange', updateBroadcastFullscreen);
 /* Broadcast uses the same official iframe, player loader, watchlist and history. */
 async function playBroadcast(programme) {
-  const { id, title, controls = '', description, offset, live, fallback, screen = '', branding = '' } = programme;
+  const { id, title, controls = '', description, offset, live, fallback, observe, screen = '', branding = '' } = programme;
   const previousSleep = $('broadcast-player') ? $('sleep')?.value : null;
   const keepTimer = Boolean(previousSleep && +previousSleep && controls);
   clearInterval(progressTimer);
@@ -449,17 +449,19 @@ async function playBroadcast(programme) {
       },
       onStateChange: e => {
         if (!current()) return;
-        if (e.data === 1) { status(''); $('resumequeue').hidden = true; }
-        if (e.data === 0 && !live) { s.history[id] = { time: 0, at: now() }; save(); }
+        if (e.data === 1) { observe?.('playing'); status(''); $('resumequeue').hidden = true; }
+        if (e.data === 0 && !live) { observe?.('ended'); s.history[id] = { time: 0, at: now() }; save(); }
       },
       onAutoplayBlocked: () => {
         if (!current()) return;
+        observe?.('autoplay_blocked');
         status('Autoplay is blocked. Press Continue playback or use the YouTube player.');
         $('resumequeue').hidden = false;
         setBroadcastControls(true);
       },
       onError: () => {
         if (!current()) return;
+        observe?.('player_error');
         status('YouTube could not play this programme. Try the official link or switch channels.');
         setBroadcastControls(true);
       }

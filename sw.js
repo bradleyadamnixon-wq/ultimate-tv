@@ -1,9 +1,9 @@
-const CACHE = 'ultimate-tv-shell-v2.0-station-idents';
+const CACHE = 'ultimate-tv-shell-v2.0-schedule-audit';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = [
   './', './index.html', './style.css?v=2.0', './app-v1.8.js?v=2.0',
   './data.js', './research-export.js', './broadcast-engine.js', './programme-catalogue.js',
-  './broadcast-ui.js', './station-ident.js', './ident-manifest.json', './approved-network.js', './programme-register.json', './network-catalogue.json', './master-programming.json', './manifest.webmanifest',
+  './broadcast-ui.js', './schedule-audit.js', './station-ident.js', './ident-manifest.json', './approved-network.js', './programme-register.json', './network-catalogue.json', './master-programming.json', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'
 ].map(path => new URL(path, SCOPE).href);
 const urls = new Set(SHELL);

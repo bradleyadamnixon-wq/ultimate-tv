@@ -257,6 +257,7 @@ const ApprovedNetwork = (() => {
     const cursors = { ...initial };
     const deferred = [];
     const unavailable = [];
+    const decisions = {};
     const matchIndex = new Map();
     const byId = new Map(catalogue.map(video => [video.id, video]));
     const airedBlocks = new Map(network.channels.map(channel => [channel.number, []]));
@@ -311,21 +312,33 @@ const ApprovedNetwork = (() => {
         const track = seriesMode(definition.mode) || archive ? 'classic' : 'current';
         const ordered = seriesMode(definition.mode) || definition.id === 'jet-lag-main' ||
           pool.some(v => v.sequence?.track === track);
+        const reservation = q.reservation;
+        const diagnosticKey = reservation ? [q.number, definition.id,
+          definition.id === reservation.id ? reservation.target : q.reservationMemberTarget,
+          definition.id === reservation.id ? '' : reservation.id].join('|') : null;
+        const diag = diagnosticKey ? decisions[diagnosticKey] ||= {} : null;
+        const reject = reason => {
+          if (diag) diag[reason] = (diag[reason] || 0) + 1;
+          return false;
+        };
         const rows = pool.filter(v => {
-          if (!allowed.has(v) || !filter(v) || !supports(v, definition, network) || start + v.duration * 1000 > end ||
-              conflict(v, start, start + v.duration * 1000) || (v.kind === 'marathon') !== marathon) return false;
-          if (marathon && !proxy && v.marathonApproved !== true) return false;
+          if (!allowed.has(v)) return reject('eligibility');
+          if (!filter(v)) return reject('repeatOrRotation');
+          if (!supports(v, definition, network)) return reject('programmeRule');
+          if (start + v.duration * 1000 > end) return reject('runtimeExceedsWindow');
+          if (conflict(v, start, start + v.duration * 1000)) return reject('simultaneousDuplicate');
+          if ((v.kind === 'marathon') !== marathon || marathon && !proxy && v.marathonApproved !== true) return reject('format');
           const prior = (byIdentity.get(v.identity || v.id) || []).filter(row => row.programmeId === definition.id &&
             row.channel === q.number && row.end <= start);
-          if (replay) return prior.some(row => !row.catchup && start - row.end <= 7 * DAY);
+          if (replay) return prior.some(row => !row.catchup && start - row.end <= 7 * DAY) || reject('noPriorBroadcast');
           // Do not treat upload dates as verified episode ordering or skip an unavailable first episode.
           const run = sequenceKey(v, track);
-          if (ordered && (!run || v.sequence.position !== (cursors[definition.id + ':' + track + ':' + run] || 1))) return false;
+          if (ordered && (!run || v.sequence.position !== (cursors[definition.id + ':' + track + ':' + run] || 1))) return reject('requiredEpisodeOrder');
           const dated = /dynamic|next_day|daily/.test(definition.mode || '') ||
             ['nhl-breakfast', 'espn-fc-daily'].includes(definition.id);
           if (footballFallback) return isFootballHighlights(v, definition.id) &&
             timestamp(v.publishedAt) >= time.at(day - 2 * DAY, 0);
-          return !dated || timestamp(v.publishedAt) >= time.at(day - DAY, 0);
+          return !dated || timestamp(v.publishedAt) >= time.at(day - DAY, 0) || reject('outsideProgrammeRecency');
         });
         if (replay) return rows.sort((a, b) => (last.get(b.identity || b.id) || 0) - (last.get(a.identity || a.id) || 0))[0];
         const available = ranked(rows, start);
@@ -355,6 +368,7 @@ const ApprovedNetwork = (() => {
           title: definition.name, description: v.publicDescription || '',
           programmeId: definition.id, target, start, end, channel: q.number, broadcastDate,
           kind: mode, catchup: mode === 'repeat' || mode === 'block_rerun', delaySeconds: Math.round((start - target) / 1000) };
+        if (q.reservation) row.reservation = q.reservation;
         if (blockRerun) Object.assign(row, blockRerun);
         add(q, row);
         record(row);
@@ -500,11 +514,13 @@ const ApprovedNetwork = (() => {
         }
         const target = e ? time.at(day, time.min(e.targetTime)) : midnight;
         if (q.cursor < target) {
+          q.reservation = null;
           fillGap(q, Math.min(target, midnight));
           continue;
         }
         if (!e) continue;
         q.entries.shift();
+        q.reservation = { id: e.id, target };
         const definition = network.definitions.get(e.id);
         if (q.cursor >= midnight) {
           if (keep) deferred.push({ channel: q.number, broadcastDate, id: e.id, reason: 'Closedown target already passed.' });
@@ -544,6 +560,7 @@ const ApprovedNetwork = (() => {
           for (const member of memberTargets) {
             const child = network.definitions.get(member.id);
             const anchor = time.at(day, time.min(member.targetTime));
+            q.reservationMemberTarget = anchor;
             const t = Math.max(anchor, q.cursor) + (q.previous?.end === anchor || (q.previous && q.cursor >= anchor) ? TRANSITION : 0);
             const v = t < midnight && pick(q, child, t, endLimit, { replay: member.kind === 'repeat' });
             if (v && air(q, v, child, anchor, member.kind === 'repeat' ? 'repeat' : 'programme', endLimit)) aired = true;
@@ -593,7 +610,7 @@ const ApprovedNetwork = (() => {
           start: time.at(firstDay, 0), end, id: null, kind: 'off_air', title: 'Off Air' });
       }
     }
-    return { channels: out, unavailable, deferred, ledger, cursors,
+    return { channels: out, unavailable, deferred, decisions, ledger, cursors,
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 

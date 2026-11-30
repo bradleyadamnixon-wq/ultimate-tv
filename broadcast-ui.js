@@ -1,7 +1,9 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-10';
+  const SCHEDULE_REVISION = 'approved-network-v018-11';
   let network, networkData, byVideo;
+  let auditRecords = [], auditError = '', auditOpen = false;
+  const auditOptions = { 'audit-date': 'today', 'audit-station': '', 'audit-format': 'json' };
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
@@ -86,8 +88,9 @@ const Broadcast = (() => {
       if (row.end <= t && row.end >= t - 30 * DAY) history.set(row.channel + ':' + row.start, row);
     }
     state.approvedHistory = [...history.values()].filter(row => row.end >= t - 30 * DAY);
-    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version };
+    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version, preparedAt: t };
     persist();
+    saveAudit(state.approvedSchedule, today, t);
     return state.approvedSchedule;
   }
 
@@ -100,7 +103,11 @@ const Broadcast = (() => {
   }
 
   function change(event) {
-    const { dataset, value, checked } = event.target;
+    const { dataset, value, checked, id } = event.target;
+    if (Object.hasOwn(auditOptions, id)) {
+      auditOptions[id] = value;
+      return;
+    }
     if (dataset.identAudio) {
       StationIdent.update(dataset.identAudio, dataset.identAudio === 'volume' ? value : checked);
       return;
@@ -117,6 +124,7 @@ const Broadcast = (() => {
     const control = event.target.closest('[data-broadcast]');
     if (!control || !master) return;
     const { broadcast: task, value: id } = control.dataset;
+    if (task === 'downloadSchedule') return downloadSchedule();
     if (task === 'previewIdent') return previewIdent();
     if (task === 'openReview') {
       app.go('Settings');
@@ -271,7 +279,7 @@ const Broadcast = (() => {
     app.play({
       controls, screen, branding, title: available || screen ? p.title : 'Intermission', description,
       id: available ? p.id : null, offset: restart || !p || p.kind === 'live' ? 0 : (now - p.start) / 1000,
-      live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
+      live: p?.kind === 'live', observe: available ? status => observeSchedule(p, status) : null, fallback: available || screen ? '' : p?.id ?
         'This programme is temporarily unavailable.' : 'No playable programme fits this slot.'
     });
     if (ident) StationIdent.start({ number, kind: kind === 'sting' ? 'sting' : 'loop', start: p.start, end: p.end });
@@ -341,6 +349,106 @@ const Broadcast = (() => {
     return null;
   }
 
+  function auditCatalogue() {
+    const records = new Map(Object.entries(state.approvedIntake || {}));
+    for (const [id, row] of Object.entries(state.localClearance || {})) {
+      records.set(id, { ...records.get(id), ...row });
+    }
+    for (const [id, row] of byVideo) records.set(id, { ...records.get(id), ...row });
+    return [...records.values()];
+  }
+
+  function makeAudit(civil, plan, preparedAt) {
+    const catalogue = auditCatalogue();
+    const date = ScheduleAudit.civilDate(civil);
+    const previous = auditRecords.filter(row => row.broadcastDate < date && row.latest)
+      .sort((a, b) => a.broadcastDate.localeCompare(b.broadcastDate)).at(-1);
+    return ScheduleAudit.build({ civil, plan, network, register: network.register, catalogue,
+      opening: ApprovedNetwork.opening, engine: SCHEDULE_REVISION, preparedAt,
+      eligible: (row, cutoff) => ApprovedNetwork.eligible(row, cutoff, false), discovery: state.auditDiscovery,
+      growth: previous ? catalogue.length - previous.latest.catalogueSize : null });
+  }
+
+  function saveAudit(plan, civil, stamp) {
+    const date = ScheduleAudit.civilDate(civil);
+    const existing = auditRecords.find(row => row.broadcastDate === date);
+    if (existing?.latest?.scheduleRevision === plan.version) return;
+    const snapshot = makeAudit(civil, plan, stamp);
+    if (existing) existing.latest = snapshot;
+    else auditRecords.push({ broadcastDate: date, latest: snapshot, original: snapshot });
+    ScheduleAudit.save(snapshot).catch(() => { auditError = 'Could not save schedule history in this browser.'; });
+  }
+
+  function observeSchedule(row, status) {
+    ScheduleAudit.observe(row, status, Date.now()).catch(() => {
+      auditError = 'Could not save playback observations in this browser.';
+    });
+  }
+
+  function auditPanel(now) {
+    const today = ScheduleAudit.civilDate(UTV.civil(now));
+    const snapshot = auditRecords.find(row => row.broadcastDate === today)?.latest;
+    const totals = snapshot?.stations.map(row => row.summary) || [];
+    const sum = field => totals.reduce((n, row) => n + (row[field] || 0), 0);
+    const active = sum('commissionedReservations') - sum('inactive');
+    const percent = (n, d) => d ? Math.round(100 * n / d) + '%' : 'Unavailable';
+    const issueRows = snapshot?.stations.flatMap(station => station.reservations.filter(row =>
+      !['fulfilled', 'delayed', 'inactive'].includes(row.outcome)).map(row => ({ ...row, channel: station.channel }))) || [];
+    return `<section class="panel" id="schedule-audit"><h2>Schedule Audit</h2>
+      <div class="toolbar"><label>Broadcast dates <select id="audit-date">
+      ${option('today', 'Today', auditOptions['audit-date'])}
+      ${option('tomorrow', 'Tomorrow (provisional)', auditOptions['audit-date'])}
+      ${option('week', 'Next seven days', auditOptions['audit-date'])}${auditRecords.filter(row => row.latest && row.broadcastDate < today)
+        .sort((a, b) => b.broadcastDate.localeCompare(a.broadcastDate)).map(row =>
+          option(row.broadcastDate, row.broadcastDate, auditOptions['audit-date'])).join('')}</select></label>
+      <label>Stations <select id="audit-station">${option('', 'All seven stations', auditOptions['audit-station'])}${guideChannels(auditOptions['audit-station'])}</select></label>
+      <label>File format <select id="audit-format">${option('json', 'JSON', auditOptions['audit-format'])}${option('csv', 'CSV', auditOptions['audit-format'])}
+        ${option('html', 'HTML', auditOptions['audit-format'])}</select></label>${button('downloadSchedule', 'Download Schedule')}</div>
+      <p>Today · ${percent(sum('fulfilled'), active)} of active reservations fulfilled ·
+        ${percent(sum('programmingHoursWithinOperatingDay'), sum('operatingHours'))} programming coverage ·
+        ${percent(sum('transitionHours') + sum('intermissionHours'), sum('operatingHours'))} idents ·
+        ${sum('continuityWarnings')} episode continuity warnings</p>
+      <p>Catalogue ${snapshot?.catalogueSize ?? '—'} · Change since last recorded day ${snapshot?.catalogueGrowth ?? '—'}
+        ${snapshot?.classification ? ' · ' + snapshot.classification.unmatched + ' unmatched · ' + snapshot.classification.excluded +
+          ' excluded · ' + snapshot.classification.pendingReview + ' awaiting review' : ''}</p>
+      <p>Last successful preparation ${snapshot?.lastSuccessfulPreparation ? e(date.format(Date.parse(snapshot.lastSuccessfulPreparation)) + ' ' + time.format(Date.parse(snapshot.lastSuccessfulPreparation)) + ' UK') : '—'}
+        ${snapshot?.discoveryError ? ' · Discovery: ' + e(snapshot.discoveryError) : ''}</p>
+      ${auditError ? `<p role="status">${e(auditError)}</p>` : ''}
+      <details id="audit-performance" ${auditOpen ? 'open' : ''}><summary>Station performance and missing programmes</summary><ul>${snapshot?.stations.map(station => {
+        const s = station.summary;
+        return `<li>${e(station.name)} · ${s.fulfilled}/${s.commissionedReservations - s.inactive} active reservations ·
+          ${percent(s.programmingHoursWithinOperatingDay, s.operatingHours)} coverage</li>`;
+      }).join('') || ''}</ul>
+      <ul>${issueRows.map(row => `<li>${row.channel} · ${e(row.programmeName)} · ${e(row.outcomeLabel)} · ${e(row.reason)}</li>`).join('')}</ul></details>
+    </section>`;
+  }
+
+  async function downloadSchedule() {
+    const choice = document.getElementById('audit-date').value;
+    const station = document.getElementById('audit-station').value;
+    const format = document.getElementById('audit-format').value;
+    const now = Date.now(), today = UTV.civil(now);
+    const dates = choice === 'week' ? Array.from({ length: 7 }, (_, i) => today + i * DAY) :
+      [choice === 'today' ? today : choice === 'tomorrow' ? today + DAY : Date.parse(choice)];
+    const plan = schedule(false, now);
+    let records = auditRecords;
+    try { records = await ScheduleAudit.read(); } catch {}
+    const report = ScheduleAudit.report(records, dates.map(ScheduleAudit.civilDate), ScheduleAudit.civilDate(today),
+      station, selectedDay => {
+        const civil = Date.parse(selectedDay);
+        return makeAudit(civil, civil >= today ? plan : null, civil >= today ? plan.preparedAt : null);
+      });
+    const body = format === 'csv' ? ScheduleAudit.csv(report) : format === 'html' ?
+      ScheduleAudit.html(report) : JSON.stringify(report, null, 2);
+    const mime = { json: 'application/json', csv: 'text/csv', html: 'text/html' }[format];
+    const url = URL.createObjectURL(new Blob([body], { type: mime + ';charset=utf-8' }));
+    const stamp = dates.map(ScheduleAudit.civilDate);
+    Object.assign(document.createElement('a'), { href: url,
+      download: 'Ultimate-TV-Schedule-' + stamp[0] + (stamp.length > 1 ? '-to-' + stamp.at(-1) : '') +
+        (station ? '-' + station : '') + '.' + format }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function coverage(plan, start, end) {
     const catalogue = [...new Map([...Object.entries(state.localClearance || {}), ...byVideo]).values()];
     const eligible = catalogue.filter(row => ApprovedNetwork.eligible(row, start, false));
@@ -394,7 +502,7 @@ const Broadcast = (() => {
       ${row.id && row.description ? '<p>' + e(row.description) + '</p>' : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
         'Remove reminder' : 'Remind me', channel + ':' + row.start) : ''}</li>`).join('');
-    return `<h1>TV Guide</h1>${setup}<div class="broadcast-grid broadcast-channel-list">${lines.join('')}</div>
+    return `<h1>TV Guide</h1>${auditPanel(now)}${setup}<div class="broadcast-grid broadcast-channel-list">${lines.join('')}</div>
       <h2>Seven-day guide</h2><div class="toolbar"><select aria-label="Channel" data-field="channel">${guideChannels(channel)}</select>
       <select aria-label="Day" data-field="day">${Array.from({ length: 7 }, (_, i) =>
         option(String(i), date.format(UTV.at(UTV.civil(now) + i * DAY, 0)), String(day))).join('')}</select>
@@ -535,6 +643,8 @@ const Broadcast = (() => {
         persist();
       }
       resume.completedDay = cycle;
+      state.auditDiscovery = { lastSuccess: new Date().toISOString(), error: resume.failed ?
+        resume.failed + ' source playlists unavailable' : null };
       if (bootstrap && refreshDay === day) state.reviewScan = { day, completedDay: day };
       const plan = schedule(true);
       const stationCount = Object.values(plan.channels).filter(rows => rows.some(row =>
@@ -544,6 +654,8 @@ const Broadcast = (() => {
       persist();
     } catch (err) {
       const reason = /^[a-z][a-zA-Z0-9_]{0,50}$/.test(err.reason || '') ? err.reason : '';
+      state.auditDiscovery = { ...state.auditDiscovery, error: reason || (err.status ? 'HTTP ' + err.status : 'Scan interrupted') };
+      persist();
       const detail = [err.status ? 'HTTP ' + err.status : '', reason].filter(Boolean).join(' / ');
       reviewMessage = reason === 'quotaExceeded' ? 'YouTube API quota reached. Try again after it resets.' :
         `Scan stopped after ${resume.index} of ${sources.length} sources${detail ? ' (' + detail + ')' : ''}. Check the YouTube API connection and try again.`;
@@ -618,8 +730,7 @@ const Broadcast = (() => {
           Object.assign(approved, { duration: row.duration, embeddable: row.embeddable, verifiedAt: row.checkedAt });
         } else if (ApprovedNetwork.cleared(row)) {
           const previous = approved || row;
-          const { title, ...edition } = row;
-          (state.localClearance ||= {})[id] = { ...edition, checkedAt: previous.checkedAt,
+          (state.localClearance ||= {})[id] = { ...row, checkedAt: previous.checkedAt,
             approvedAt: previous.approvedAt, verifiedAt: row.checkedAt,
             admissionCutoff: previous.admissionCutoff ?? cutoff };
         } else if (approved) {
@@ -661,6 +772,9 @@ const Broadcast = (() => {
     catalogue = ProgrammeCatalogue.connect(state, persist, app.request, app.duration, app.connected);
     document.addEventListener('click', click);
     document.addEventListener('change', change);
+    document.addEventListener('toggle', event => {
+      if (event.target.id === 'audit-performance') auditOpen = event.target.open;
+    }, true);
     try {
       const [register, snapshot] = await Promise.all(['programme-register.json', 'network-catalogue.json'].map(async file => {
         const response = await fetch('./' + file);
@@ -675,7 +789,10 @@ const Broadcast = (() => {
       // Keep the retired station's saved records for historical reporting.
       const preferred = state.lastTuned || channel;
       channel = preferred === '402' ? '401' : byNumber(preferred) ? preferred : '101';
-      schedule();
+      try { auditRecords = await ScheduleAudit.read(); }
+      catch { auditError = 'Schedule storage is unavailable in this browser.'; }
+      const plan = schedule();
+      saveAudit(plan, plan.day, plan.preparedAt || Date.now());
       tick();
       setInterval(tick, 15000);
     } catch (err) { error = err.message; }
