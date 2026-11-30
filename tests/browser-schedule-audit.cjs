@@ -54,9 +54,12 @@ const manifest = require('../network-catalogue.json');
     const engine = require('../approved-network.js');
     const replay = engine.plan(engine.compile(replayRegister), auditCatalogue.replay.scheduledVideos, auditCatalogue.replay.settings);
     for (const station of report.days[0].stations) {
-      const expected = station.timeline.filter(row => row.videoId).map(row => [row.videoId, Date.parse(row.generatedStart)]);
-      const actual = replay.channels[station.channel].filter(row => row.id && row.broadcastDate === '2026-11-30')
-        .map(row => [row.id, row.start]);
+      const start = Date.parse(report.days[0].midnightLockCutoff);
+      const end = Date.parse('2026-12-01T00:00:00Z');
+      const expected = station.timeline.map(row => [row.videoId, row.status, Date.parse(row.generatedStart), Date.parse(row.generatedEnd)]);
+      const actual = replay.channels[station.channel].filter(row => row.kind === 'off_air' ?
+        row.end > start && row.start < end : row.broadcastDate === '2026-11-30')
+        .map(row => [row.id, row.kind, row.start, row.end]);
       assert.deepEqual(actual, expected);
     }
     assert.match(await page.locator('.broadcast-guide').innerText(), /Uploaded 29 Nov 2026/);

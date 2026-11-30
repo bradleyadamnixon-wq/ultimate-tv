@@ -284,6 +284,10 @@ const ApprovedNetwork = (() => {
         !row.matches.some(id => id !== 'engineering-gone-wrong' && network.programmes.get(id)?.episodeOrder)) {
       evidence.set('engineering-gone-wrong', 'Named standalone engineering format');
     }
+    if (row.handle === 'cultaholic' && row.duration >= 300 && row.duration <= 2700 &&
+        /^what happened at wwe\b/.test(title) && /\b(?:survivor series|royal rumble|wrestlemania|summerslam|war games|money in the bank)\b/.test(title)) {
+      evidence.set('cultaholic-breakfast', 'Official recent WWE event recap');
+    }
     const blockSource = id => (network.blocks.get(id)?.sources || []).map(key).includes(row.handle);
     if (row.handle === 'thehockeyguy' && row.duration >= 300 && row.duration <= 2700 &&
         /\b(?:nhl news|injury updates?|waiver claims?|league news)\b/.test(title) && row.kind === 'feature') {
@@ -362,6 +366,13 @@ const ApprovedNetwork = (() => {
     const date = row?.originalBroadcastAt || row?.originalEventAt || (row?.sequence?.verified && row.sequence.originalAt);
     const ms = timestamp(date);
     return Number.isFinite(ms) ? dateString(ms) : null;
+  }
+
+  function seasonActive(network, def, broadcastDate) {
+    const hundred = def.id === 'the-hundred-tonight' || def.id.startsWith('hundred-');
+    if (!hundred && !def.activeWhen && !/seasonal/.test(def.mode || '')) return true;
+    return Boolean(network.register.activeOccurrences?.some(row => row.broadcastDate === broadcastDate &&
+      (row.id === def.id || hundred && row.id === 'the-hundred-tonight')));
   }
 
   function supports(v, def, network) {
@@ -449,6 +460,7 @@ const ApprovedNetwork = (() => {
       }
 
       function pick(q, definition, start, end, { replay = false, archive = false, marathon = false, filter = () => true, footballFallback = false } = {}) {
+        if (!seasonActive(network, definition, broadcastDate)) return undefined;
         const pool = matchIndex.get(definition.id) || [];
         const track = seriesMode(definition.mode) || definition.id === 'fm-classics' || archive ? 'classic' : 'current';
         const ordered = ['fm-daily', 'fm-classics'].includes(definition.id) || seriesMode(definition.mode) || Boolean(definition.episodeOrder) || definition.id === 'jet-lag-main' ||
@@ -549,7 +561,8 @@ const ApprovedNetwork = (() => {
           for (const row of block.rows) {
             const video = byId.get(row.id);
             if (!allowed.has(video) || !supports(video, network.definitions.get(row.programmeId), network)) return [];
-            if (!fresh(network, network.definitions.get(row.programmeId), video, next)) return [];
+            const def = network.definitions.get(row.programmeId);
+            if (!seasonActive(network, def, broadcastDate) || !fresh(network, def, video, next)) return [];
             if (!explicit && (byIdentity.get(video.identity || video.id) || []).some(airing =>
               airing.start >= cutoff && (airing.catchup || airing.kind === 'archive_repeat'))) return [];
             const finish = next + video.duration * 1000;
@@ -685,8 +698,9 @@ const ApprovedNetwork = (() => {
         const endLimit = replay || e.conditional ? Math.min(q.nextOpening, Math.max(start, nominalEnd)) : q.nextOpening;
         const seasonMatch = (matchIndex.get(e.id) || []).some(v => allowed.has(v) &&
           v.clearance === 'programme-rule' && timestamp(v.publishedAt) >= time.at(day - DAY, 0));
-        const activated = !(definition.activeWhen || definition.activation || optionalMode(definition.mode)) ||
-          proxy || seasonMatch || network.register.activeOccurrences?.some(x => x.id === e.id && x.broadcastDate === broadcastDate);
+        const activated = seasonActive(network, definition, broadcastDate) &&
+          (!(definition.activeWhen || definition.activation || optionalMode(definition.mode)) ||
+          seasonMatch || network.register.activeOccurrences?.some(x => x.id === e.id && x.broadcastDate === broadcastDate));
         let aired = false;
         const ledgerStart = ledger.length;
         if (activated && replay && (block || memberTargets.length)) {
@@ -765,6 +779,6 @@ const ApprovedNetwork = (() => {
       start: time.at(visibleFrom, 0), finish: time.at(firstDay + days * DAY, 0) };
   }
 
-  return { compile, candidates, classifyUpload, classifyEvidence, cleared, supports, effectiveMatches, maxAgeHours, fresh, verifiedOriginalDate, isFootballHighlights, duration, eligible, plan, opening, DAY };
+  return { compile, candidates, classifyUpload, classifyEvidence, cleared, supports, effectiveMatches, maxAgeHours, fresh, verifiedOriginalDate, seasonActive, isFootballHighlights, duration, eligible, plan, opening, DAY };
 })();
 if (typeof module !== 'undefined') module.exports = ApprovedNetwork;

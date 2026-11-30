@@ -72,3 +72,36 @@ node tools/replay-audit-catalogue.cjs Ultimate-TV-Audit-Catalogue-2026-11-30.jso
 ```
 
 Use the matching engine revision. A seven-station browser fixture verifies generated video IDs and start times reproduce from the exported payload. Real device metrics still require a new export from the draft build against the device catalogue. Do not merge based only on the proxy figures.
+
+## Pre-merge release checks
+
+The 30 November–6 December run used the 7,393 research rows with the production seasonal gates. It verified all 236 register entries, complete video runtimes, Midnight Lock, no simultaneous duplicate IDs or identities, closedown boundaries and four-second scheduled idents. All seven *The Hundred Tonight* reservations were inactive. An in-season fixture verified that an explicitly dated tournament occurrence can still air. Tournament editions require an approved date even during research replay or gap fill.
+
+| Station | Active weekly reservations fulfilled | Research airtime coverage |
+| --- | ---: | ---: |
+| Sports 1 | 14/44 | 83.2% |
+| Sports 2 | 12/30 | 97.9% |
+| Overtime Gold | 9/16 | 97.5% |
+| Detour TV | 6/37 | 94.5% |
+| Save Point | 16/38 | 95.8% |
+| The Chaos Room | 19/30 | 99.5% |
+| Time Machine | 9/22 | 92.1% |
+| **Network** | **85/217** | **94.1%** |
+
+On Monday, the release replay fulfilled **23/30** active slots. The previous eight outstanding slots break down as follows.
+
+| Station | Monday shortfall under investigation | Classification |
+| --- | --- | --- |
+| Sports 1 | European Football After Hours | Matching gap. Register has no explicit source or member list and no candidate could be linked on available evidence. |
+| Sports 2 | Cultaholic Breakfast | Matching gap fixed. The fresh official Survivor Series recap now matches. |
+| Sports 2 | Wrestle X Mumbai Classics | Catalogue evidence shortage. No verified classic edition from the retained material. |
+| Overtime Gold | Monday Night War | Catalogue verification shortage. No full Nitro episode and review with a verified matching original date. |
+| Detour TV | Classic Travel Man | Catalogue verification shortage. No identified complete episode with verified chronological placement. |
+| Detour TV | Classic Good or Rubbish | Catalogue evidence shortage. No verified named classic edition in the sample. |
+| The Chaos Room | TryHards catch-up | Prior-airing dependency. The separate replay with seven days of history fills it after the Thursday original. |
+| The Chaos Room | The Crystal Maze | Catalogue verification shortage. Suitable runtimes are present, but the source metadata does not establish the original episode order. |
+| Save Point and Time Machine | None of the eight outstanding Monday slots | All their Monday active appointments are fulfilled in the release replay. |
+
+Cultaholic had 100 uploads in the source research, from 10 September 19:00:10 UTC through 29 November 04:54:11 UTC. All 18 old matches failed the 48-hour window at Monday 06:00. The latest was 26 November 20:00:23 UTC, about 82 hours before broadcast. The 29 November 04:54:11 UTC Survivor Series recap was already discovered and was only about 25 hours old. Its failure was programme matching. Deeper history would not make those 18 matched items fresher. Aggregate device discovery telemetry will be available in Audit 002.
+
+Browser fixtures verified first-run bootstrap at 03:59:45 UK, the fresh scan starting at 04:00 despite the earlier scan, and no subsequent duplicate scan. The station ident suite ran all seven stations through portrait, landscape, desktop and fullscreen, decoded the supplied tracks and checked channel switching and audio controls. The catalogue and schedule downloads reproduced all seven station timelines, including entry status and boundaries, using the same engine, register, input order, activation overrides and episode seed. These checks used controlled browser fixtures. The device's real catalogue and actual playback still require Audit 002.

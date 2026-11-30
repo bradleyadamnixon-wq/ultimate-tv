@@ -1,6 +1,6 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-13';
+  const SCHEDULE_REVISION = 'approved-network-v018-14';
   let network, networkData, byVideo;
   let auditRecords = [], auditError = '', auditOpen = false;
   const auditOptions = { 'audit-date': 'today', 'audit-station': '', 'audit-format': 'json' };
@@ -21,7 +21,7 @@ const Broadcast = (() => {
   catch { state = structuredClone(defaults); }
 
   let master, catalogue, app, error = '', channel = '101', day = 0;
-  let lastNow = 0, lastDiscovery = 0, tuneTimer, tuneBoundary, joined = false;
+  let lastNow = 0, lastDiscovery = 0, lastDiscoveryCycle = '', tuneTimer, tuneBoundary, joined = false;
   let previewStation, previewVariant = 'sting';
   const byNumber = n => master.channels.find(c => c.channel.number === n);
   const room = c => c.channel.number;
@@ -348,7 +348,8 @@ const Broadcast = (() => {
           number === '101' && ApprovedNetwork.isFootballHighlights(row, item.id) &&
           Date.parse(row.publishedAt) >= UTV.at(UTV.civil(t) - 2 * DAY, 0)) &&
         !/conditional|overnight|after midnight/i.test(item.placement || '') &&
-        ApprovedNetwork.supports(row, item, network) && ApprovedNetwork.fresh(network, item, row, t));
+        ApprovedNetwork.supports(row, item, network) && ApprovedNetwork.fresh(network, item, row, t) &&
+        ApprovedNetwork.seasonActive(network, item, ScheduleAudit.civilDate(UTV.civil(t))));
       if (def) return { id: row.id, title: def.name };
     }
     return null;
@@ -692,8 +693,11 @@ const Broadcast = (() => {
     const slot = bootstrap ? 'bootstrapScan' : 'editorialScan2';
     const cycle = bootstrap ? day : refreshDay;
     const previous = state[slot];
-    if (automatic && (previous?.completedDay === cycle || now - lastDiscovery < 15 * 60000)) return;
+    const cycleKey = slot + ':' + cycle;
+    if (automatic && (previous?.completedDay === cycle ||
+        lastDiscoveryCycle === cycleKey && now - lastDiscovery < 15 * 60000)) return;
     lastDiscovery = now;
+    lastDiscoveryCycle = cycleKey;
     const resume = automatic && previous?.day === cycle ? previous : { day: cycle, index: 0, failed: 0 };
     state[slot] = resume;
     refreshing = true;

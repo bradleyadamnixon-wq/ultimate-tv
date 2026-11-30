@@ -109,7 +109,15 @@ assert.ok(seasonal.matches.includes('the-hundred-tonight'));
 const onAir = engine.plan(compiled, [qualified, gameReview, seasonal], { firstDay: EPOCH, days: 1 }).channels['101'];
 const breakfast = onAir.filter(row => row.programmeId === 'nhl-breakfast' && !row.catchup);
 assert.deepEqual(breakfast.map(row => row.id), [qualified.id, gameReview.id]);
-assert.ok(onAir.some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
+assert.ok(!onAir.some(row => row.id === seasonal.id));
+const summerDay = Date.UTC(2026, 7, 10);
+const tournament = engine.compile({ ...register, activeOccurrences: [{ id: 'the-hundred-tonight', broadcastDate: '2026-08-10' }] });
+const summerCandidate = { ...seasonal, publishedAt: '2026-08-09T16:00:00Z',
+  approvedAt: '2026-08-09T17:00:00Z', checkedAt: '2026-08-09T17:00:00Z' };
+assert.ok(engine.plan(tournament, [summerCandidate], { firstDay: summerDay, days: 1 }).channels['101']
+  .some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
+assert.ok(!engine.plan(compiled, [seasonal], { firstDay: EPOCH, days: 7, proxy: true }).ledger
+  .some(row => row.id === seasonal.id));
 assert.equal(engine.plan(compiled, [], { firstDay: EPOCH, days: 1 }).unavailable.some(row =>
   row.id === 'the-hundred-tonight' && row.reason.includes('Seasonal')), true);
 const resumed = engine.plan(network, [episode(2, 4)], { firstDay: EPOCH + DAY, days: 2,
