@@ -6,6 +6,6 @@ The seven stations keep their existing logos and colours. Extended screens inclu
 
 ## Local preview
 
-Extract the pack's MP3s into the repository's local `audio/` folder and serve the checkout over HTTP. Open **Settings → Station idents** to preview the sting, intermission loop or full ident. The audio folder is ignored by Git while rights are unresolved.
+Extract the pack's MP3s into the repository's local `audio/` folder and serve the checkout over HTTP. Open **Settings → Station idents** to preview the sting, intermission loop or full ident. The approved audio is included in the release under `audio/`.
 
-The pack states that source ownership and redistribution rights are unverified. Obtain rights confirmation for all six source tracks and their 21 prepared edits before adding any audio to a public repository or public preview. Sports 2 and Gold use different edits of the same supplied source. Review the actual musical cuts and loop seams by ear, including on Android, before release.
+The user confirmed permission to publish all 21 supplied MP3s on Ultimate TV on 30 November 2026. Sports 2 and Gold use different edits of the same supplied source. Review the actual musical cuts and loop seams by ear, including on Android, before release.
