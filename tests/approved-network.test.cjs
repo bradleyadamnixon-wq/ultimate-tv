@@ -261,3 +261,16 @@ const earlierRun = engine.plan(compiled, [excavation, wrongNumber], { firstDay: 
 assert.ok(earlierRun.ledger.some(row => row.id === excavation.id));
 assert.ok(!earlierRun.ledger.some(row => row.id === wrongNumber.id));
 console.log('PASS next-day flagship protection and sequential episodes do not skip a missing predecessor');
+
+const alreadyAired = result.channels['101'].find(row => row.id === first.id);
+const frozenNight = engine.plan(network, [second], { firstDay: EPOCH, days: 1,
+  frozen: { '2026-11-30': { '101': [alreadyAired] } } });
+assert.deepEqual(frozenNight.channels['101'].find(row => row.id === first.id), alreadyAired);
+assert.ok(frozenNight.channels['101'].filter(row => row.id !== first.id).every(row => row.start >= alreadyAired.end ||
+  row.kind === 'off_air'));
+const mlw = compiled.definitions.get('mlw-fusion');
+const itemMlw = { ...first, id: 'FIXTURE0091', handle: mlw.handle, channelId: creators.get(mlw.handle).channelId,
+  matches: [mlw.id], duration: 660, kind: 'event replay', title: 'MLW Fusion: Full match' };
+assert.equal(engine.supports(itemMlw, mlw, compiled), false);
+assert.equal(engine.supports({ ...itemMlw, duration: 3000, kind: 'episode', title: 'MLW Fusion Full Episode' }, mlw, compiled), true);
+console.log('PASS frozen programme continuity and ordinary MLW matches cannot fill the commissioned episode');

@@ -10,7 +10,7 @@ const ScheduleAudit = (() => {
   const observationKey = row => [row.channel, row.start, row.id].join('|');
   const labels = {
     fulfilled: 'Fulfilled as commissioned', delayed: 'Fulfilled with a delayed start',
-    alternative_episode: 'Fulfilled using an eligible alternative episode', replaced: 'Replaced with alternative programming',
+    partial: 'Partially populated block', alternative_episode: 'Fulfilled using an eligible alternative episode', replaced: 'Replaced with alternative programming',
     no_eligible_content: 'No eligible content available', inactive: 'Seasonally inactive', deferred: 'Deferred',
     skipped: 'Skipped', not_generated: 'Not yet generated'
   };
@@ -100,8 +100,13 @@ const ScheduleAudit = (() => {
         let outcome, reason;
         if (!plan) { outcome = 'not_generated'; reason = 'No generation was recorded for this date.'; }
         else if (aired.length) {
-          outcome = aired[0].start > target ? 'delayed' : 'fulfilled';
-          reason = outcome === 'delayed' ? 'Rolling schedule or station transition shifted the start.' : 'A matching edition was scheduled.';
+          const block = network.blocks.has(item.id) && item.kind !== 'repeat' && item.targetEnd;
+          const windowEnd = block ? time.at(civil, time.min(item.targetEnd === '00:00' ? '24:00' : item.targetEnd)) : null;
+          const seconds = aired.reduce((sum, row) => sum + length(row.start, row.end), 0);
+          const insufficient = windowEnd && seconds < length(target, windowEnd) * 0.8;
+          outcome = insufficient ? 'partial' : aired[0].start > target ? 'delayed' : 'fulfilled';
+          reason = insufficient ? 'Matching content covered under 80% of the commissioned block window.' :
+            outcome === 'delayed' ? 'Rolling schedule or station transition shifted the start.' : 'A matching edition was scheduled.';
         } else if (deferred.has(item.id + '|' + number)) { outcome = 'deferred'; reason = reject; }
         else if (/seasonal or special|conditional event/i.test(reject || '')) { outcome = 'inactive'; reason = reject; }
         else if (replacement) { outcome = 'replaced'; reason = reject || 'Other programming occupied this time.'; }
@@ -146,7 +151,7 @@ const ScheduleAudit = (() => {
           observedStart: null, observedEnd: null, delaySeconds: reservation ? row.delaySeconds : null,
           classification: video?.kind || null, season: /^season-\d+$/.test(video?.sequence?.run || '') ? video.sequence.runOrder : video?.sequence?.season ?? null,
           episode: video?.sequence?.position ?? null, sequenceRun: video?.sequence?.run || null,
-          status: row.kind, selectionReason: selection(row), matchedProgrammeIds: video?.matches || [],
+          status: row.kind, selectionRejections: row.diagnostics || null, selectionReason: selection(row), matchedProgrammeIds: video?.matches || [],
           ruleEvidence: video?.ruleEvidence || null, eligibility: row.id ? {
             result: video ? eligible(video, cutoff) ? 'verified_at_preparation' : 'metadata_no_longer_eligible' : 'metadata_unavailable',
             checkedAt: video?.verifiedAt || video?.checkedAt || null, embeddable: video?.embeddable ?? null, uk: video?.uk ?? null,
@@ -164,7 +169,7 @@ const ScheduleAudit = (() => {
         repeatHours: hours(hoursBetween(rows, cutoff, end, row => /repeat|rerun/.test(row.kind))),
         archiveHours: hours(quota('archive')), marathonHours: hours(quota('marathon')),
         transitionHours: hours(quota('ident')), intermissionHours: hours(quota('intermission')), closedownHours: hours(quota('off_air')),
-        commissionedReservations: base.length, fulfilled: fulfilled.length, inactive,
+        commissionedReservations: base.length, fulfilled: fulfilled.length, partial: base.filter(row => row.outcome === 'partial').length, inactive,
         replacedOrUnfulfilled: base.length - fulfilled.length - inactive,
         averageDelaySeconds: delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : null,
         maximumDelaySeconds: delays.length ? Math.max(...delays) : null, uniqueVideos: unique.size,
@@ -173,7 +178,7 @@ const ScheduleAudit = (() => {
       } };
     });
     return { broadcastDate: day, timezone, midnightLockCutoff: iso(cutoff), registerVersion: register.version,
-      engineVersion: engine, scheduleRevision: plan?.version || null, lastSuccessfulPreparation: iso(preparedAt),
+      engineVersion: engine, scheduleRevision: plan?.version || null, preparationStatus: plan?.preparationStatus || 'provisional', lastSuccessfulPreparation: iso(preparedAt),
       lastSuccessfulDiscovery: discovery?.lastSuccess || null, discoveryError: discovery?.error || null,
       catalogueSize: catalogue.length, catalogueGrowth: growth ?? null, creatorDiscovery: creatorDiscovery || [],
       classification: { unmatched: catalogue.filter(row => !row.matches?.length).length,
@@ -198,11 +203,16 @@ const ScheduleAudit = (() => {
         marathonApproved, publicDescription };
     };
     for (const row of scheduled) if (!candidateById.has(row.id)) candidateById.set(row.id, row);
+    const counts = { discoveredIds: candidateById.size,
+      retainedMetadata: [...candidateById.values()].filter(row => row.disposition !== 'metadata_not_retained').length,
+      clearedCatalogueEntries: [...candidateById.values()].filter(row => row.reviewed || row.clearance === 'programme-rule').length,
+      schedulerInputs: scheduled.length, schedulerInputsEligibleAtCutoff: scheduled.filter(row => eligible(row, cutoff)).length };
     return {
       schema: 'ultimate-tv-audit-catalogue-v1', exportedAt: iso(Date.now()), broadcastDate: civilDate(plan.day),
       timezone, midnightLockCutoff: iso(cutoff), registerVersion: network.register.version,
       engineRevision: engine, scheduleRevision: plan.version, preparationTime: iso(plan.preparedAt),
-      lastSuccessfulDiscovery: discovery?.lastSuccess || null, discoveryError: discovery?.error || null, creatorDiscovery,
+      lastSuccessfulDiscovery: discovery?.lastSuccess || null, discoveryError: discovery?.error || null, counts,
+      preparationStatus: plan.preparationStatus || 'provisional', sourceResults: discovery?.sourceResults || {}, creatorDiscovery,
       replay: { settings: plan.replaySettings, activeOccurrences: network.register.activeOccurrences || [],
         programmingFreshnessHours: network.register.programmingFreshnessHours || {},
         scheduledVideos: scheduled.map(copyVideo) },
@@ -227,20 +237,23 @@ const ScheduleAudit = (() => {
 
   function database() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open('ultimate-tv-schedule-audit', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('days', { keyPath: 'broadcastDate' });
+      const request = indexedDB.open('ultimate-tv-schedule-audit', 2);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('days')) request.result.createObjectStore('days', { keyPath: 'broadcastDate' });
+        request.result.createObjectStore('preparation');
+      };
       request.onerror = () => reject(request.error);
       request.onsuccess = () => resolve(request.result);
     });
   }
 
-  async function transaction(mode, operation) {
+  async function transaction(mode, operation, name = 'days') {
     const db = await database();
     try {
       return await new Promise((resolve, reject) => {
-        const tx = db.transaction('days', mode);
+        const tx = db.transaction(name, mode);
         let result;
-        operation(tx.objectStore('days'), value => { result = value; });
+        operation(tx.objectStore(name), value => { result = value; });
         tx.oncomplete = () => resolve(result);
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error);
@@ -252,6 +265,14 @@ const ScheduleAudit = (() => {
     const request = store.getAll();
     request.onsuccess = () => collect(request.result);
   });
+
+  function preparation(value) {
+    return transaction(value === undefined ? 'readonly' : 'readwrite', (store, collect) => {
+      const request = value === undefined ? store.get('active') : value === null ?
+        store.delete('active') : store.put(value, 'active');
+      request.onsuccess = () => collect(request.result);
+    }, 'preparation');
+  }
 
   function save(snapshot) {
     return change(snapshot.broadcastDate, record => {
@@ -377,6 +398,6 @@ const ScheduleAudit = (() => {
           ).join('')}</ul></details></section>`).join('')}`).join('')}</html>`;
   }
 
-  return { build, read, save, observe, report, csv, html, civilDate, catalogueExport };
+  return { build, read, save, observe, report, csv, html, civilDate, catalogueExport, preparation };
 })();
 if (typeof module !== 'undefined') module.exports = ScheduleAudit;
