@@ -35,12 +35,12 @@ async function main() {
     if (!response.ok) throw Error('YouTube metadata request failed with HTTP ' + response.status);
     const remote = new Map((await response.json()).items.map(v => [v.id, v]));
     for (const approval of batch) {
-      const { id, handle, identity, matches, kind, sequence, publicDescription } = approval;
+      const { id, handle, identity, matches, kind, sequence, publicDescription, originalEventAt, originalBroadcastAt } = approval;
       const api = remote.get(id);
       const { contentDetails: details, snippet, status } = api || {};
       const restriction = details?.regionRestriction;
       const row = {
-        id, handle, identity, matches, kind, sequence, publicDescription,
+        id, handle, identity, matches, kind, sequence, publicDescription, originalEventAt, originalBroadcastAt,
         channelId: snippet?.channelId, publishedAt: snippet?.publishedAt, duration: duration(details?.duration),
         public: status?.privacyStatus === 'public' && status.uploadStatus === 'processed',
         embeddable: status?.embeddable === true,

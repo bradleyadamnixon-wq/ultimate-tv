@@ -52,7 +52,7 @@ const ScheduleAudit = (() => {
     return 'Eligible programme selected for available airtime';
   }
 
-  function build({ civil, plan, register, network, catalogue, eligible, engine, preparedAt, discovery, growth, opening }) {
+  function build({ civil, plan, register, network, catalogue, eligible, engine, preparedAt, discovery, creatorDiscovery, growth, opening }) {
     const day = civilDate(civil), cutoff = time.at(civil, 0), end = time.at(civil + DAY, 0);
     const videos = new Map(catalogue.map(row => [row.id, row]));
     const hits = new Map(), unavailable = new Map(), deferred = new Map();
@@ -138,12 +138,16 @@ const ScheduleAudit = (() => {
           actualVideoTitle: video?.title || null, videoId: row.id || null,
           youtubeUrl: row.id ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(row.id) : null,
           sourceCreator: video?.handle ? { handle: video.handle, name: network.creators.get(video.handle.toLowerCase())?.name || null } : null,
-          publishedAt: video?.publishedAt || null, runtimeSeconds: row.id ? length(row.start, row.end) : null,
+          publishedAt: video?.publishedAt || null,
+          contentAgeSeconds: Number.isFinite(Date.parse(video?.publishedAt)) ? length(Date.parse(video.publishedAt), row.start) : null,
+          originalEventAt: video?.originalEventAt || null, originalBroadcastAt: video?.originalBroadcastAt ||
+            (video?.sequence?.verified ? video.sequence.originalAt || null : null), runtimeSeconds: row.id ? length(row.start, row.end) : null,
           commissionedTargetStart: iso(reservation ? row.target : null), generatedStart: iso(row.start), generatedEnd: iso(row.end),
           observedStart: null, observedEnd: null, delaySeconds: reservation ? row.delaySeconds : null,
-          classification: video?.kind || null, season: video?.sequence?.season ?? video?.sequence?.runOrder ?? null,
+          classification: video?.kind || null, season: /^season-\d+$/.test(video?.sequence?.run || '') ? video.sequence.runOrder : video?.sequence?.season ?? null,
           episode: video?.sequence?.position ?? null, sequenceRun: video?.sequence?.run || null,
-          status: row.kind, selectionReason: selection(row), eligibility: row.id ? {
+          status: row.kind, selectionReason: selection(row), matchedProgrammeIds: video?.matches || [],
+          ruleEvidence: video?.ruleEvidence || null, eligibility: row.id ? {
             result: video ? eligible(video, cutoff) ? 'verified_at_preparation' : 'metadata_no_longer_eligible' : 'metadata_unavailable',
             checkedAt: video?.verifiedAt || video?.checkedAt || null, embeddable: video?.embeddable ?? null, uk: video?.uk ?? null,
             public: video?.public ?? null, decision: video?.reviewed ? 'editorial_review' : video?.clearance || null
@@ -171,7 +175,7 @@ const ScheduleAudit = (() => {
     return { broadcastDate: day, timezone, midnightLockCutoff: iso(cutoff), registerVersion: register.version,
       engineVersion: engine, scheduleRevision: plan?.version || null, lastSuccessfulPreparation: iso(preparedAt),
       lastSuccessfulDiscovery: discovery?.lastSuccess || null, discoveryError: discovery?.error || null,
-      catalogueSize: catalogue.length, catalogueGrowth: growth ?? null,
+      catalogueSize: catalogue.length, catalogueGrowth: growth ?? null, creatorDiscovery: creatorDiscovery || [],
       classification: { unmatched: catalogue.filter(row => !row.matches?.length).length,
         excluded: catalogue.filter(row => row.disposition === 'excluded').length,
         pendingReview: catalogue.filter(row => row.matches?.length && row.disposition !== 'excluded' &&
