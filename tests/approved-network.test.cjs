@@ -230,3 +230,8 @@ assert.equal(engine.maxAgeHours({ ...compiled, register: { ...compiled.register,
   programmingFreshnessHours: { 'cultaholic-breakfast': 24 } } }, wrestlingNews), 24);
 assert.equal(engine.fresh(compiled, wrestlingNews, { publishedAt: '2026-11-26T22:00:00Z' }, EPOCH), false);
 console.log('PASS inherited quiz matching, chronological Time Team formats, original-date pairing and configurable freshness');
+
+const actualNitroCompilation = { ...wcw, kind: 'episode', duration: 5250,
+  title: 'FULL EPISODE: Nitro’s best singles matches of 2000 | WCW Monday Nitro, Jan. 1, 2001' };
+assert.ok(!engine.supports(actualNitroCompilation, nitro, compiled));
+console.log('PASS the Nitro recap observed in the Monday device audit cannot fill the chronological appointment');

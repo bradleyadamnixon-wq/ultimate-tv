@@ -152,6 +152,7 @@ const ApprovedNetwork = (() => {
         else if (/#(?:shorts|youtubeshorts)\b/i.test(details + ' ' + raw.title)) tags.push('suspected-short');
         if (/\b(?:trailer|teaser|sneak peek|promo)\b/.test(title)) tags.push('promotion');
         const kind = /\bmarathon\b/.test(title) || (seconds >= 10800 && /\b(archive|compilation)\b/.test(title)) ? 'marathon'
+          : /\b(?:best (?:singles |tag team )?matches|best of nitro|compilation)\b/.test(title) ? 'compilation'
           : /\b(highlights?|top 10|goals of)\b/.test(title) ? 'highlight'
           : /\b(full match|full event|full game|full show|full race)\b/.test(title) ? 'event replay'
           : /\b(podcast|episode \d+.*pod)\b/.test(title) ? 'podcast'
@@ -345,7 +346,8 @@ const ApprovedNetwork = (() => {
         v.duration < 60 && !(def.shortForm === true && v.reviewed && v.kind !== 'promotion')) return false;
     if (def.id === 'time-team-classics') return v.kind === 'episode' &&
       v.duration >= 1200 && v.duration <= 4500 && v.sequence?.verified === true;
-    if (def.id === 'wcw-nitro') return v.kind === 'episode' && v.duration >= 2400;
+    if (def.id === 'wcw-nitro') return v.kind === 'episode' && v.duration >= 2400 &&
+      !/\b(?:best (?:singles |tag team )?matches|best of|compilation|highlights|recap)\b/.test(text(v.title || v.identity));
     if ((seriesMode(def.mode) || def.episodeOrder) && ['compilation', 'event replay', 'highlight', 'multipart'].includes(v.kind)) return false;
     if (relatedBlockFormats[def.id] && !relatedBlockFormats[def.id](v)) return false;
     return def.id !== 'tna-sunday' || v.duration <= 10800 &&

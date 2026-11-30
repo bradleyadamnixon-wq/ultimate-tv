@@ -11,7 +11,13 @@
 
 ## Comparative replay
 
-The actual 30 November device export was unavailable in the workspace. The supplied summary reports 765 catalogue videos, 94.1% coverage and 8 of 30 active commissioned slots fulfilled. The reproducible comparison below uses the earlier 7,393-row research export, identical inputs for both revisions, and the normal scheduler's research proxy mode. Actual playback eligibility and the audit device's exact shortlist cannot be established from that input. Proxy seasonal assumptions produce 31 active top-level reservations. For example, proxy mode permits a conditional block that may have been inactive on the device.
+The actual 30 November export reports 765 catalogue videos, 94.1% coverage and 8 of 30 active commissioned slots fulfilled. It contains 342 airings and 274 distinct video IDs. The separate device forensics report traces all 20 independent zero-candidate reservations. Its candidate counts are aggregate and the export includes only selected video IDs, so 491 catalogue IDs are absent from the timeline. The complete live candidate pool cannot be replayed from this file alone.
+
+Quiz Time had zero reported matches despite 49 distinct videos which aired on the device also qualifying as research leads under the revised rules. A separate Simply Railway lead and a History in Minutes lead also cross-matched already aired IDs. The revised classifier returned no research leads for some remaining targets, including The Transport Hour, Simon Wilson’s World, Simulation Station and World at War. That is a limit of the current evidence and classification rules, rather than proof that those sources had no suitable uploads.
+
+The Gold export scheduled `PORGX9kq_yM`, an 87m30s Nitro best-of compilation, followed by `SVzz03SfI_8`, a SuperBrawl VI review. Time Team Classics aired the four-hour compilation `yf_c1_1ErZU`. Detour logged 49 block rerun entries with zero commissioned fulfilments. The 50 sub-minute airings represented 42 video IDs, including 31 airings on The Chaos Room. All 51 missing title cells can be recovered via an exact video-ID join to the supplied research export.
+
+The reproducible comparison below uses the earlier 7,393-row research export, identical inputs for both revisions, and the scheduler’s research proxy mode. Proxy seasonal assumptions produce 31 active top-level reservations. For example, proxy mode permits a conditional block that may have been inactive on the device.
 
 | Station | Proxy fulfilled before → after | Proxy coverage before → after |
 | --- | ---: | ---: |
