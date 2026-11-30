@@ -1,11 +1,14 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-11';
+  const SCHEDULE_REVISION = 'approved-network-v018-14';
   let network, networkData, byVideo;
   let auditRecords = [], auditError = '', auditOpen = false;
   const auditOptions = { 'audit-date': 'today', 'audit-station': '', 'audit-format': 'json' };
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+  const uploadTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'medium'
+  });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { programme: 'Programme', marathon: 'Marathon', full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
     archive: 'Archive', archive_repeat: 'Archive repeat', block_rerun: 'Block rerun', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
@@ -18,7 +21,7 @@ const Broadcast = (() => {
   catch { state = structuredClone(defaults); }
 
   let master, catalogue, app, error = '', channel = '101', day = 0;
-  let lastNow = 0, lastDiscovery = 0, tuneTimer, tuneBoundary, joined = false;
+  let lastNow = 0, lastDiscovery = 0, lastDiscoveryCycle = '', tuneTimer, tuneBoundary, joined = false;
   let previewStation, previewVariant = 'sting';
   const byNumber = n => master.channels.find(c => c.channel.number === n);
   const room = c => c.channel.number;
@@ -88,7 +91,7 @@ const Broadcast = (() => {
       if (row.end <= t && row.end >= t - 30 * DAY) history.set(row.channel + ':' + row.start, row);
     }
     state.approvedHistory = [...history.values()].filter(row => row.end >= t - 30 * DAY);
-    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version, preparedAt: t };
+    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version, preparedAt: t, replaySettings: structuredClone(settings) };
     persist();
     saveAudit(state.approvedSchedule, today, t);
     return state.approvedSchedule;
@@ -125,6 +128,7 @@ const Broadcast = (() => {
     if (!control || !master) return;
     const { broadcast: task, value: id } = control.dataset;
     if (task === 'downloadSchedule') return downloadSchedule();
+    if (task === 'downloadCatalogue') return downloadCatalogue();
     if (task === 'previewIdent') return previewIdent();
     if (task === 'openReview') {
       app.go('Settings');
@@ -274,7 +278,7 @@ const Broadcast = (() => {
       StationIdent.assetFor({ number, kind: 'full' })?.durationSeconds || 0 : 0;
     const signOff = fullSeconds && p.start + fullSeconds * 1000 <= p.end ? fullSeconds : 0;
     const screen = ident || closedown ? identScreen(number, kind, p.start, p.end, later, now, signOff) : '';
-    const description = closedown || ident ? '' : available ? [labels[p.kind], p.description].filter(Boolean).map(e).join(' · ') :
+    const description = closedown || ident ? '' : available ? [labels[p.kind], programmeDetails(p, row), p.description].filter(Boolean).map(e).join(' · ') :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
       controls, screen, branding, title: available || screen ? p.title : 'Intermission', description,
@@ -331,7 +335,8 @@ const Broadcast = (() => {
   function lastProgramme(number, plan, t) {
     const cutoff = UTV.at(UTV.civil(t), 0);
     const scheduled = plan.channels[number]?.findLast(row => row.id && row.end <= t &&
-      ApprovedNetwork.eligible(entry(row.id), cutoff, false));
+      ApprovedNetwork.eligible(entry(row.id), cutoff, false) &&
+      ApprovedNetwork.fresh(network, network.definitions.get(row.programmeId), entry(row.id), t));
     if (scheduled) return scheduled;
     const future = new Set(plan.channels[number]?.filter(row => row.start > t).map(row => row.id));
     const pool = [...byVideo.values(), ...Object.values(state.localClearance || {})];
@@ -343,10 +348,53 @@ const Broadcast = (() => {
           number === '101' && ApprovedNetwork.isFootballHighlights(row, item.id) &&
           Date.parse(row.publishedAt) >= UTV.at(UTV.civil(t) - 2 * DAY, 0)) &&
         !/conditional|overnight|after midnight/i.test(item.placement || '') &&
-        ApprovedNetwork.supports(row, item, network));
+        ApprovedNetwork.supports(row, item, network) && ApprovedNetwork.fresh(network, item, row, t) &&
+        ApprovedNetwork.seasonActive(network, item, ScheduleAudit.civilDate(UTV.civil(t))));
       if (def) return { id: row.id, title: def.name };
     }
     return null;
+  }
+
+  function programmeDetails(row, video) {
+    if (!video) return '';
+    const uploaded = Date.parse(video.publishedAt);
+    const original = ApprovedNetwork.verifiedOriginalDate(video);
+    const elapsed = Math.floor((row.start - uploaded) / 3600000);
+    const age = Number.isFinite(elapsed) ? elapsed >= 24 ? Math.floor(elapsed / 24) + ' days old' : elapsed + 'h old' : '';
+    const sequence = video.sequence?.verified ? video.sequence : null;
+    return [
+      Number.isFinite(uploaded) ? 'Uploaded ' + uploadTime.format(uploaded) + ' UK' : '',
+      age, original ? 'Original date ' + original : '',
+      sequence ? ['season-' + (sequence.runOrder ?? '') === sequence.run ? 'Series ' + sequence.runOrder : '',
+        'Episode ' + sequence.position].filter(Boolean).join(' · ') : ''
+    ].filter(Boolean).join(' · ');
+  }
+
+  function creatorDiscovery() {
+    return [...network.creators.values()].map(creator => {
+      const row = state.creatorScan?.[creator.handle.toLowerCase()];
+      const counts = Object.values(row?.items || {});
+      return { handle: creator.handle, channelId: creator.channelId, oldestUpload: row?.oldestUpload || null,
+        newestUpload: row?.newestUpload || null, lastSuccessfulDiscovery: row?.lastSuccess || null,
+        inspectedUploads: counts.length, inspectionCountScope: 'rolling retained metadata, up to 500 unique IDs', eligibleVideos: counts.filter(v => v > 1).length,
+        classifiedVideos: counts.filter(v => v === 3).length, heldForReview: counts.filter(v => v === 2).length,
+        hasMoreHistoricalPages: row?.hasMore ?? null };
+    });
+  }
+
+  function recordInspected(creator, id, row) {
+    const records = state.creatorScan ||= {};
+    const handle = creator.handle.toLowerCase();
+    const summary = records[handle] ||= { items: {} };
+    delete summary.items[id];
+    summary.items[id] = ApprovedNetwork.cleared(row) ? 3 : row && reviewable(row) ? 2 : 1;
+    const seen = Object.keys(summary.items);
+    if (seen.length > 500) delete summary.items[seen[0]];
+    const published = row?.publishedAt;
+    if (Number.isFinite(Date.parse(published))) {
+      if (!summary.oldestUpload || Date.parse(published) < Date.parse(summary.oldestUpload)) summary.oldestUpload = published;
+      if (!summary.newestUpload || Date.parse(published) > Date.parse(summary.newestUpload)) summary.newestUpload = published;
+    }
   }
 
   function auditCatalogue() {
@@ -355,7 +403,7 @@ const Broadcast = (() => {
       records.set(id, { ...records.get(id), ...row });
     }
     for (const [id, row] of byVideo) records.set(id, { ...records.get(id), ...row });
-    return [...records.values()];
+    return [...records.values()].map(row => ({ ...row, matches: ApprovedNetwork.effectiveMatches(network, row) }));
   }
 
   function makeAudit(civil, plan, preparedAt) {
@@ -365,7 +413,7 @@ const Broadcast = (() => {
       .sort((a, b) => a.broadcastDate.localeCompare(b.broadcastDate)).at(-1);
     return ScheduleAudit.build({ civil, plan, network, register: network.register, catalogue,
       opening: ApprovedNetwork.opening, engine: SCHEDULE_REVISION, preparedAt,
-      eligible: (row, cutoff) => ApprovedNetwork.eligible(row, cutoff, false), discovery: state.auditDiscovery,
+      eligible: (row, cutoff) => ApprovedNetwork.eligible(row, cutoff, false), discovery: state.auditDiscovery, creatorDiscovery: creatorDiscovery(),
       growth: previous ? catalogue.length - previous.latest.catalogueSize : null });
   }
 
@@ -403,7 +451,8 @@ const Broadcast = (() => {
           option(row.broadcastDate, row.broadcastDate, auditOptions['audit-date'])).join('')}</select></label>
       <label>Stations <select id="audit-station">${option('', 'All seven stations', auditOptions['audit-station'])}${guideChannels(auditOptions['audit-station'])}</select></label>
       <label>File format <select id="audit-format">${option('json', 'JSON', auditOptions['audit-format'])}${option('csv', 'CSV', auditOptions['audit-format'])}
-        ${option('html', 'HTML', auditOptions['audit-format'])}</select></label>${button('downloadSchedule', 'Download Schedule')}</div>
+        ${option('html', 'HTML', auditOptions['audit-format'])}</select></label>${button('downloadSchedule', 'Download Schedule')}
+      ${button('downloadCatalogue', 'Download audit catalogue')}</div>
       <p>Today · ${percent(sum('fulfilled'), active)} of active reservations fulfilled ·
         ${percent(sum('programmingHoursWithinOperatingDay'), sum('operatingHours'))} programming coverage ·
         ${percent(sum('transitionHours') + sum('intermissionHours'), sum('operatingHours'))} idents ·
@@ -421,6 +470,25 @@ const Broadcast = (() => {
       }).join('') || ''}</ul>
       <ul>${issueRows.map(row => `<li>${row.channel} · ${e(row.programmeName)} · ${e(row.outcomeLabel)} · ${e(row.reason)}</li>`).join('')}</ul></details>
     </section>`;
+  }
+
+  function downloadCatalogue() {
+    const plan = schedule();
+    const scheduled = networkData.videos.concat(Object.values(state.localClearance || {}).filter(row => !byVideo.has(row.id)))
+      .filter(ApprovedNetwork.cleared);
+    const candidates = new Map(auditCatalogue().map(row => [row.id, row]));
+    for (const [handle, scan] of Object.entries(state.creatorScan || {})) {
+      for (const id of Object.keys(scan.items)) {
+        if (!candidates.has(id)) candidates.set(id, { id, handle, disposition: 'metadata_not_retained' });
+      }
+    }
+    const payload = ScheduleAudit.catalogueExport({ plan, network, candidates: [...candidates.values()], scheduled,
+      engine: SCHEDULE_REVISION, creatorDiscovery: creatorDiscovery(), discovery: state.auditDiscovery,
+      eligible: (row, cutoff) => ApprovedNetwork.eligible(row, cutoff, false) });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }));
+    Object.assign(document.createElement('a'), { href: url,
+      download: 'Ultimate-TV-Audit-Catalogue-' + payload.broadcastDate + '.json' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function downloadSchedule() {
@@ -499,7 +567,7 @@ const Broadcast = (() => {
     const timetable = rows.map(row => `<li><time>${time.format(row.start)}–${time.format(row.end)}</time>
       <strong>${e(row.blockTitle && row.blockTitle !== row.title ? row.blockTitle + ' · ' + row.title : row.title)}</strong>
       ${row.id ? ' · ' + e([labels[row.kind], row.delaySeconds >= 60 ? 'Delayed ' + Math.floor(row.delaySeconds / 60) + ' min' : ''].filter(Boolean).join(' · ')) : ''}
-      ${row.id && row.description ? '<p>' + e(row.description) + '</p>' : ''}
+      ${row.id ? '<p>' + e([programmeDetails(row, entry(row.id)), row.description].filter(Boolean).join(' · ')) + '</p>' : ''}
       ${row.id && row.start > now ? button('remind', state.reminders.some(r => r.n === channel && r.start === row.start) ?
         'Remove reminder' : 'Remind me', channel + ':' + row.start) : ''}</li>`).join('');
     return `<h1>TV Guide</h1>${auditPanel(now)}${setup}<div class="broadcast-grid broadcast-channel-list">${lines.join('')}</div>
@@ -622,11 +690,14 @@ const Broadcast = (() => {
     const day = UTV.civil(now);
     const cutoff = UTV.at(day, 0);
     const refreshDay = now < UTV.at(day, 4 * 60) ? day - DAY : day;
-    const slot = bootstrap ? 'bootstrapScan' : 'reviewScan';
+    const slot = bootstrap ? 'bootstrapScan' : 'editorialScan2';
     const cycle = bootstrap ? day : refreshDay;
     const previous = state[slot];
-    if (automatic && (previous?.completedDay === cycle || now - lastDiscovery < 15 * 60000)) return;
+    const cycleKey = slot + ':' + cycle;
+    if (automatic && (previous?.completedDay === cycle ||
+        lastDiscoveryCycle === cycleKey && now - lastDiscovery < 15 * 60000)) return;
     lastDiscovery = now;
+    lastDiscoveryCycle = cycleKey;
     const resume = automatic && previous?.day === cycle ? previous : { day: cycle, index: 0, failed: 0 };
     state[slot] = resume;
     refreshing = true;
@@ -645,7 +716,7 @@ const Broadcast = (() => {
       resume.completedDay = cycle;
       state.auditDiscovery = { lastSuccess: new Date().toISOString(), error: resume.failed ?
         resume.failed + ' source playlists unavailable' : null };
-      if (bootstrap && refreshDay === day) state.reviewScan = { day, completedDay: day };
+      if (bootstrap && refreshDay === day) state.editorialScan2 = { day, completedDay: day };
       const plan = schedule(true);
       const stationCount = Object.values(plan.channels).filter(rows => rows.some(row =>
         row.id && row.broadcastDate === new Date(day).toISOString().slice(0, 10))).length;
@@ -684,7 +755,8 @@ const Broadcast = (() => {
       const backfill = state.archiveDiscovery || {};
       const pageToken = Object.hasOwn(backfill, handle) ? backfill[handle] : response.nextPageToken;
       let older = [];
-      if (handle === sources[Math.floor(UTV.civil(t) / DAY) % sources.length][0] && pageToken) {
+      const needsHistory = creator.programmes.some(p => /sequential|fixed_archive/.test(p.mode || '') || p.episodeOrder);
+      if (pageToken && (needsHistory || handle === sources[Math.floor(UTV.civil(t) / DAY) % sources.length][0])) {
         try {
           const page = await app.request('playlistItems', { playlistId, part: 'contentDetails', maxResults: 12, pageToken });
           older = page.items || [];
@@ -695,6 +767,10 @@ const Broadcast = (() => {
         }
       }
       state.archiveDiscovery = backfill;
+      const summaries = state.creatorScan ||= {};
+      const summary = summaries[handle] ||= { items: {} };
+      summary.lastSuccess = new Date(t).toISOString();
+      summary.hasMore = Boolean(Object.hasOwn(backfill, handle) ? backfill[handle] : response.nextPageToken);
       if (bootstrap) {
         for (const id of networkData.bootstrapVideoIds?.[handle] || []) {
           if (UTV.valid(id) && !byVideo.has(id)) ids.set(id, creator);
@@ -712,7 +788,7 @@ const Broadcast = (() => {
     // Recheck older editions by ID even when they have fallen off recent uploads playlists.
     const handles = new Set(sources.map(([handle]) => handle));
     const due = Object.values(state.localClearance || {}).filter(row => handles.has(row.handle) &&
-      t - Date.parse(row.verifiedAt || row.checkedAt) >= 21 * DAY)
+      (row.editorialRules !== SCHEDULE_REVISION || t - Date.parse(row.verifiedAt || row.checkedAt) >= 21 * DAY))
       .sort((a, b) => Date.parse(a.verifiedAt || a.checkedAt) - Date.parse(b.verifiedAt || b.checkedAt));
     for (const row of due.slice(0, 50)) ids.set(row.id, network.creators.get(row.handle));
     const entries = [...ids.keys()];
@@ -725,12 +801,15 @@ const Broadcast = (() => {
         const creator = ids.get(id);
         const approved = state.localClearance?.[id];
         const row = ApprovedNetwork.classifyUpload(network, creator, item, new Date().toISOString());
+        recordInspected(creator, id, row);
         if (row) intake[id] = row;
         if (approved && row && reviewable(row) && approved.reviewed) {
-          Object.assign(approved, { duration: row.duration, embeddable: row.embeddable, verifiedAt: row.checkedAt });
+          Object.assign(approved, { duration: row.duration, title: row.title, kind: row.kind, flags: row.flags,
+            public: row.public, uk: row.uk, ageAppropriate: row.ageAppropriate, embeddable: row.embeddable,
+            editorialRules: SCHEDULE_REVISION, verifiedAt: row.checkedAt });
         } else if (ApprovedNetwork.cleared(row)) {
           const previous = approved || row;
-          (state.localClearance ||= {})[id] = { ...row, checkedAt: previous.checkedAt,
+          (state.localClearance ||= {})[id] = { ...row, editorialRules: SCHEDULE_REVISION, checkedAt: previous.checkedAt,
             approvedAt: previous.approvedAt, verifiedAt: row.checkedAt,
             admissionCutoff: previous.admissionCutoff ?? cutoff };
         } else if (approved) {

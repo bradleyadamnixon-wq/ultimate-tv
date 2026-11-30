@@ -64,12 +64,9 @@ const archiveNetwork = { ...network, parents: new Map(), programmes: new Map([['
 const vault = make(5, { matches: ['vault'], duration: 1800 });
 const archive = engine.plan(archiveNetwork, [vault], { firstDay: EPOCH, days: 3 }).channels['101'].filter(row => row.id);
 assert.equal(archive[0].kind, 'archive');
-assert.equal(archive.length, 6);
+assert.equal(archive.length, 3);
 assert.ok(archive.slice(1).every(row => row.kind === 'archive_repeat'));
-for (let i = 0; i < archive.length; i += 2) {
-  assert.equal(archive[i].broadcastDate, archive[i + 1].broadcastDate);
-  assert.ok(archive[i + 1].start >= archive[i].end + 4 * 3600000);
-}
+assert.equal(new Set(archive.map(row => row.broadcastDate)).size, archive.length);
 
 const tna = creators.get('tnawrestling');
 assert.ok(tna);
@@ -112,7 +109,15 @@ assert.ok(seasonal.matches.includes('the-hundred-tonight'));
 const onAir = engine.plan(compiled, [qualified, gameReview, seasonal], { firstDay: EPOCH, days: 1 }).channels['101'];
 const breakfast = onAir.filter(row => row.programmeId === 'nhl-breakfast' && !row.catchup);
 assert.deepEqual(breakfast.map(row => row.id), [qualified.id, gameReview.id]);
-assert.ok(onAir.some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
+assert.ok(!onAir.some(row => row.id === seasonal.id));
+const summerDay = Date.UTC(2026, 7, 10);
+const tournament = engine.compile({ ...register, activeOccurrences: [{ id: 'the-hundred-tonight', broadcastDate: '2026-08-10' }] });
+const summerCandidate = { ...seasonal, publishedAt: '2026-08-09T16:00:00Z',
+  approvedAt: '2026-08-09T17:00:00Z', checkedAt: '2026-08-09T17:00:00Z' };
+assert.ok(engine.plan(tournament, [summerCandidate], { firstDay: summerDay, days: 1 }).channels['101']
+  .some(row => row.id === seasonal.id && row.programmeId === 'the-hundred-tonight'));
+assert.ok(!engine.plan(compiled, [seasonal], { firstDay: EPOCH, days: 7, proxy: true }).ledger
+  .some(row => row.id === seasonal.id));
 assert.equal(engine.plan(compiled, [], { firstDay: EPOCH, days: 1 }).unavailable.some(row =>
   row.id === 'the-hundred-tonight' && row.reason.includes('Seasonal')), true);
 const resumed = engine.plan(network, [episode(2, 4)], { firstDay: EPOCH + DAY, days: 2,
@@ -179,10 +184,80 @@ const football = (suffix, publishedAt) => make(suffix, {
 const fridayMatch = football(5, '2026-11-27T21:00:00Z');
 const saturdayMatch = football(9, '2026-11-28T22:00:00Z');
 const sundayPlan = engine.plan(compiled, [
-  fridayMatch, saturdayMatch, football(7, '2026-11-29T00:00:00Z'), football(8, '2026-11-26T22:00:00Z')
+  fridayMatch, saturdayMatch, football(7, '2026-11-29T00:00:00Z'), football(8, '2026-11-25T22:00:00Z')
 ], { firstDay: sunday, days: 1 });
 const matchAirings = sundayPlan.channels['101'].filter(row => row.id);
 assert.deepEqual(matchAirings.slice(0, 2).map(row => row.id), [saturdayMatch.id, fridayMatch.id]);
-assert.ok(matchAirings.some(row => row.id === fridayMatch.id && row.catchup));
+assert.ok(matchAirings.some(row => row.id === fridayMatch.id));
 assert.ok(matchAirings.every(row => [fridayMatch.id, saturdayMatch.id].includes(row.id)));
 console.log('PASS Sports 1 uses Saturday and Friday highlights in its Sunday gaps without bypassing Midnight Lock');
+
+const chase = creators.get('thechase');
+const chaseRound = classify({ ...highlight, id: 'FIXTURE0020',
+  snippet: { ...highlight.snippet, channelId: chase.channelId, title: 'Can anyone beat the Chaser? | The Chase' } }, chase);
+assert.ok(engine.cleared(chaseRound));
+assert.ok(!chaseRound.matches.includes('quiz-time'));
+assert.ok(engine.effectiveMatches(compiled, chaseRound).includes('quiz-time'));
+const quiz = engine.plan(compiled, [chaseRound], { firstDay: EPOCH, days: 1 }).ledger.find(row =>
+  row.reservation?.id === 'quiz-time');
+assert.equal(quiz.id, chaseRound.id);
+assert.equal(quiz.start, UTV.at(EPOCH, 16 * 60));
+
+const team = creators.get('timeteamclassics');
+const archaeologicalEpisode = {
+  ...highlight, id: 'FIXTURE0021', contentDetails: { duration: 'PT47M' },
+  snippet: { ...highlight.snippet, channelId: team.channelId, title: 'Lost Pottery Factory | Time Team – S6 EP1' }
+};
+const excavation = classify(archaeologicalEpisode, team);
+assert.ok(engine.cleared(excavation));
+assert.equal(excavation.sequence.position, 1);
+const teamDef = compiled.definitions.get('time-team-classics');
+assert.equal(teamDef.mode, 'fixed_archive');
+assert.ok(engine.supports(excavation, teamDef, compiled));
+assert.ok(!engine.supports({ ...excavation, duration: 14400, kind: 'compilation' }, teamDef, compiled));
+assert.ok(!engine.supports({ ...excavation, duration: 45 }, teamDef, compiled));
+
+const nitro = compiled.definitions.get('wcw-nitro');
+const bios = compiled.definitions.get('bios-rtw');
+const paired = (def, id, originalBroadcastAt) => make(1, {
+  id, handle: def.handle, channelId: creators.get(def.handle).channelId, matches: [def.id], duration: 3600,
+  kind: 'episode', originalBroadcastAt, sequence: { run: def.id, track: 'current', position: 1, verified: true }
+});
+const wcw = paired(nitro, 'FIXTURE0022', '1995-09-04');
+const wrongReview = paired(bios, 'FIXTURE0023', '1995-09-11');
+const rightReview = paired(bios, 'FIXTURE0024', '1995-09-04');
+const mondayWar = engine.plan(compiled, [wcw, wrongReview, rightReview], { firstDay: EPOCH, days: 1 });
+assert.deepEqual(mondayWar.ledger.filter(row => row.reservation?.id === 'monday-night-war').map(row => row.id),
+  [wcw.id, rightReview.id]);
+assert.ok(!engine.plan(compiled, [wcw, wrongReview], { firstDay: EPOCH, days: 1 }).ledger.some(row => row.id === wrongReview.id));
+
+const wrestlingNews = compiled.definitions.get('cultaholic-breakfast');
+assert.equal(engine.maxAgeHours(compiled, wrestlingNews), 48);
+assert.equal(engine.maxAgeHours(compiled, teamDef), null);
+assert.equal(engine.maxAgeHours({ ...compiled, register: { ...compiled.register,
+  programmingFreshnessHours: { 'cultaholic-breakfast': 24 } } }, wrestlingNews), 24);
+assert.equal(engine.fresh(compiled, wrestlingNews, { publishedAt: '2026-11-26T22:00:00Z' }, EPOCH), false);
+console.log('PASS inherited quiz matching, chronological Time Team formats, original-date pairing and configurable freshness');
+
+const actualNitroCompilation = { ...wcw, kind: 'episode', duration: 5250,
+  title: 'FULL EPISODE: Nitro’s best singles matches of 2000 | WCW Monday Nitro, Jan. 1, 2001' };
+assert.ok(!engine.supports(actualNitroCompilation, nitro, compiled));
+console.log('PASS the Nitro recap observed in the Monday device audit cannot fill the chronological appointment');
+
+const flagshipNetwork = { ...protectedSchedule, parents: new Map([
+  ['101:Tue', [edition('reserved', '14:00', { kind: 'premiere_or_archive' })]]
+]) };
+const anotherArchiveEdition = make(7, { matches: ['vault'], duration: 1800 });
+const protectedTomorrow = engine.plan(flagshipNetwork, [reservedEdition, anotherArchiveEdition],
+  { firstDay: EPOCH, days: 2 });
+assert.ok(protectedTomorrow.ledger.some(row => row.id === anotherArchiveEdition.id && row.broadcastDate === '2026-11-30'));
+assert.ok(!protectedTomorrow.ledger.some(row => row.id === reservedEdition.id && row.broadcastDate === '2026-11-30'));
+assert.ok(protectedTomorrow.ledger.some(row => row.id === reservedEdition.id && row.broadcastDate === '2026-12-01' &&
+  row.reservation?.id === 'reserved'));
+
+const wrongNumber = { ...excavation, id: 'FIXTURE0030',
+  sequence: { ...excavation.sequence, position: 3 } };
+const earlierRun = engine.plan(compiled, [excavation, wrongNumber], { firstDay: EPOCH, days: 2 });
+assert.ok(earlierRun.ledger.some(row => row.id === excavation.id));
+assert.ok(!earlierRun.ledger.some(row => row.id === wrongNumber.id));
+console.log('PASS next-day flagship protection and sequential episodes do not skip a missing predecessor');
