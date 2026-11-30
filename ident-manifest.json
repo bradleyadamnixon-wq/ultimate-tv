@@ -1,0 +1,255 @@
+{
+  "version": "1.0",
+  "sampleRateHz": 48000,
+  "targetLufs": -18,
+  "maxTruePeakDbtp": -1.5,
+  "transitionSeconds": 4,
+  "licenseStatus": "The user confirmed permission to publish all supplied MP3 assets on Ultimate TV.",
+  "stations": [
+    {
+      "id": "101",
+      "name": "Overtime Sports 1",
+      "source": "Sports1.mp3",
+      "sourceDurationSeconds": 7.471,
+      "accent": "#2c80ee",
+      "tagline": "LIVE THE GAME",
+      "displayName": "SPORTS 1",
+      "stingSourceStartSeconds": 0.5,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/101-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.3,
+          "truePeakDbtp": -8.0,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/101-full.mp3",
+          "durationSeconds": 7.47102,
+          "lufs": -18.3,
+          "truePeakDbtp": -7.1,
+          "bytes": 180908
+        },
+        "loop": {
+          "file": "audio/101-loop.mp3",
+          "durationSeconds": 6.87,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.3,
+          "bytes": 166508
+        }
+      }
+    },
+    {
+      "id": "102",
+      "name": "Overtime Sports 2",
+      "source": "Sports2andgold.mp3",
+      "sourceDurationSeconds": 14.1323,
+      "accent": "#ec444b",
+      "tagline": "THE MAIN EVENT",
+      "displayName": "SPORTS 2",
+      "stingSourceStartSeconds": 0.5,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/102-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.2,
+          "truePeakDbtp": -8.3,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/102-full.mp3",
+          "durationSeconds": 14.13225,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.0,
+          "bytes": 340460
+        },
+        "loop": {
+          "file": "audio/102-loop.mp3",
+          "durationSeconds": 13.57,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.1,
+          "bytes": 327212
+        }
+      }
+    },
+    {
+      "id": "103",
+      "name": "Overtime Gold",
+      "source": "Sports2andgold.mp3",
+      "sourceDurationSeconds": 14.1323,
+      "accent": "#d9ac51",
+      "tagline": "GREATNESS NEVER FADES",
+      "displayName": "GOLD",
+      "stingSourceStartSeconds": 0.5,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": "Gentle low-mid boost and treble softening",
+      "assets": {
+        "sting": {
+          "file": "audio/103-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.2,
+          "truePeakDbtp": -8.1,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/103-full.mp3",
+          "durationSeconds": 14.13225,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.1,
+          "bytes": 340460
+        },
+        "loop": {
+          "file": "audio/103-loop.mp3",
+          "durationSeconds": 13.59,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.2,
+          "bytes": 327788
+        }
+      }
+    },
+    {
+      "id": "201",
+      "name": "Detour TV",
+      "source": "Detour.mp3",
+      "sourceDurationSeconds": 27.72,
+      "accent": "#18c3b2",
+      "tagline": "TAKE THE SCENIC ROUTE",
+      "displayName": "DETOUR TV",
+      "stingSourceStartSeconds": 0.2,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/201-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.3,
+          "truePeakDbtp": -9.0,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/201-full.mp3",
+          "durationSeconds": 27.72,
+          "lufs": -18.3,
+          "truePeakDbtp": -7.6,
+          "bytes": 666476
+        },
+        "loop": {
+          "file": "audio/201-loop.mp3",
+          "durationSeconds": 23.93,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.8,
+          "bytes": 576044
+        }
+      }
+    },
+    {
+      "id": "301",
+      "name": "Save Point",
+      "source": "Savepoint.mp3",
+      "sourceDurationSeconds": 12.0163,
+      "accent": "#85d74d",
+      "tagline": "PRESS PLAY",
+      "displayName": "SAVE POINT",
+      "stingSourceStartSeconds": 0.2,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/301-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.3,
+          "truePeakDbtp": -6.0,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/301-full.mp3",
+          "durationSeconds": 12.01633,
+          "lufs": -18.2,
+          "truePeakDbtp": -5.4,
+          "bytes": 289772
+        },
+        "loop": {
+          "file": "audio/301-loop.mp3",
+          "durationSeconds": 9.15,
+          "lufs": -18.2,
+          "truePeakDbtp": -5.1,
+          "bytes": 221228
+        }
+      }
+    },
+    {
+      "id": "401",
+      "name": "The Chaos Room",
+      "source": "Chasoroom.mp3",
+      "sourceDurationSeconds": 17.7371,
+      "accent": "#b17aff",
+      "tagline": "EXPECT THE UNEXPECTED",
+      "displayName": "THE CHAOS ROOM",
+      "stingSourceStartSeconds": 0.0,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/401-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.2,
+          "truePeakDbtp": -9.0,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/401-full.mp3",
+          "durationSeconds": 17.73715,
+          "lufs": -18.2,
+          "truePeakDbtp": -8.5,
+          "bytes": 427436
+        },
+        "loop": {
+          "file": "audio/401-loop.mp3",
+          "durationSeconds": 15.41,
+          "lufs": -18.2,
+          "truePeakDbtp": -8.8,
+          "bytes": 371564
+        }
+      }
+    },
+    {
+      "id": "501",
+      "name": "Time Machine",
+      "source": "Timemaxhine.mp3",
+      "sourceDurationSeconds": 29.3616,
+      "accent": "#e39a55",
+      "tagline": "THE PAST IS PRESENT",
+      "displayName": "TIME MACHINE",
+      "stingSourceStartSeconds": 8.3,
+      "loopCrossfadeSeconds": 0.35,
+      "goldTreatment": null,
+      "assets": {
+        "sting": {
+          "file": "audio/501-sting.mp3",
+          "durationSeconds": 4.0,
+          "lufs": -18.2,
+          "truePeakDbtp": -7.5,
+          "bytes": 97388
+        },
+        "full": {
+          "file": "audio/501-full.mp3",
+          "durationSeconds": 29.36165,
+          "lufs": -18.3,
+          "truePeakDbtp": -6.4,
+          "bytes": 706220
+        },
+        "loop": {
+          "file": "audio/501-loop.mp3",
+          "durationSeconds": 27.87,
+          "lufs": -18.2,
+          "truePeakDbtp": -6.3,
+          "bytes": 670508
+        }
+      }
+    }
+  ]
+}

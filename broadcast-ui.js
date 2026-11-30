@@ -16,7 +16,8 @@ const Broadcast = (() => {
   catch { state = structuredClone(defaults); }
 
   let master, catalogue, app, error = '', channel = '101', day = 0;
-  let lastNow = 0, lastDiscovery = 0, tuneTimer, joined = false;
+  let lastNow = 0, lastDiscovery = 0, tuneTimer, tuneBoundary, joined = false;
+  let previewStation, previewVariant = 'sting';
   const byNumber = n => master.channels.find(c => c.channel.number === n);
   const room = c => c.channel.number;
   const e = value => app.escape(value);
@@ -99,8 +100,12 @@ const Broadcast = (() => {
   }
 
   function change(event) {
+    const { dataset, value, checked } = event.target;
+    if (dataset.identAudio) {
+      StationIdent.update(dataset.identAudio, dataset.identAudio === 'volume' ? value : checked);
+      return;
+    }
     if (!master) return;
-    const { dataset, value } = event.target;
     if (dataset.field === 'tuner') return tune(value);
     if (dataset.field === 'channel') channel = value;
     else if (dataset.field === 'day') day = Number(value);
@@ -112,6 +117,7 @@ const Broadcast = (() => {
     const control = event.target.closest('[data-broadcast]');
     if (!control || !master) return;
     const { broadcast: task, value: id } = control.dataset;
+    if (task === 'previewIdent') return previewIdent();
     if (task === 'openReview') {
       app.go('Settings');
       document.getElementById('network-review')?.scrollIntoView();
@@ -162,8 +168,72 @@ const Broadcast = (() => {
     };
   }
 
-  function tune(number, restart = false) {
+  function identSettings() {
+    if (!master) return '';
+    const audio = StationIdent.preferences();
+    return `<section class="panel" id="ident-settings"><h2>Station idents</h2>
+      <p><label><input type="checkbox" data-ident-audio="enabled" ${audio.enabled ? 'checked' : ''}> Play ident music</label></p>
+      <p><label><input type="checkbox" data-ident-audio="extended" ${audio.extended ? 'checked' : ''}> Play music during longer intermissions</label></p>
+      <p><label>Ident music volume <input type="range" min="0" max="1" step=".05" value="${e(audio.volume)}" data-ident-audio="volume"></label></p>
+      <div class="toolbar"><label>Station <select id="ident-station">${guideChannels(previewStation || channel)}</select></label>
+      <label>Ident <select id="ident-variant">${option('sting', 'Four-second sting', previewVariant)}
+      ${option('loop', 'Intermission loop', previewVariant)}${option('full', 'Full closedown ident', previewVariant)}</select></label>
+      ${button('previewIdent', 'Preview ident')}</div>
+    </section>`;
+  }
+
+  function identScreen(number, kind, start, end, later, now, fullSeconds = 0, preview = false) {
+    const next = later[0];
+    const elapsed = Math.max(0, (now - start) / 1000);
+    const sports = ['101', '102', '103'].includes(number);
+    const image = next && UTV.valid(next.id) && !(sports && app.hideSpoilers());
+    return `<section class="station-ident ident-${kind}${kind === 'off_air' ? ' overtime-closedown' : ''}"
+        data-ident-station="${number}" style="--ident-elapsed:-${elapsed}s;--ident-full:${fullSeconds}s">
+      <div class="ident-decoration" aria-hidden="true"></div>
+      <div class="ident-content">
+        <span class="station-ident-logo">${channelLogo(number)}</span>
+        ${kind === 'sting' ? (next ? `<p>Up next · ${e(next.title)}</p>` : '') : `
+          ${kind === 'off_air' ? '<strong>OFF AIR</strong>' : '<p>Intermission</p>'}
+          <p><time class="station-clock" aria-label="UK time">${time.format(now)}</time> UK
+            · <span data-ident-countdown>${countdown((kind === 'off_air' ? end : next?.start || end) - now)}</span></p>
+          ${kind === 'off_air' ? `<p>Back at ${time.format(end)} UK time</p>
+            ${number === '103' || preview ? '' : button('tune', 'Watch Overtime Gold', '103')}` : ''}
+          ${next ? `<div class="ident-preview">
+            ${image ? `<img src="https://i.ytimg.com/vi/${next.id}/mqdefault.jpg" alt="" onerror="this.hidden=true">` : ''}
+            <p><b>${kind === 'off_air' ? 'After reopening' : 'Up next'}</b> ${e(next.title)} · ${time.format(next.start)} UK</p></div>` : ''}
+          ${later.length > 1 ? '<p class="ident-later" data-ident-later></p>' : ''}`}
+      </div>
+    </section>`;
+  }
+
+  function countdown(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    const minutes = Math.floor(seconds / 60);
+    return [Math.floor(minutes / 60), minutes % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':');
+  }
+
+  function previewIdent() {
+    const number = document.getElementById('ident-station')?.value;
+    const kind = document.getElementById('ident-variant')?.value;
     if (!byNumber(number)) return;
+    const asset = StationIdent.assetFor({ number, kind });
+    if (!asset) return app.notice('This station soundtrack is unavailable.');
+    previewStation = number;
+    previewVariant = kind;
+    StationIdent.unlock();
+    clearInterval(tuneTimer);
+    clearTimeout(tuneBoundary);
+    joined = false;
+    const start = Date.now(), end = start + asset.durationSeconds * 1000;
+    app.play({ title: byNumber(number).channel.name + ' ident preview',
+      screen: identScreen(number, kind === 'loop' ? 'intermission' : kind === 'full' ? 'off_air' : 'sting',
+        start, end, [], start, kind === 'full' ? asset.durationSeconds : 0, true) });
+    StationIdent.start({ number, kind, start, end });
+  }
+
+  function tune(number, restart = false, timeline = false) {
+    if (!byNumber(number)) return;
+    StationIdent.unlock();
     channel = number;
     if (state.lastTuned !== number) {
       state.lastTuned = number;
@@ -180,8 +250,8 @@ const Broadcast = (() => {
       <button data-act="broadcastfull">⛶ Full screen</button></div>`;
     const closedown = p?.kind === 'off_air';
     const ident = p?.kind === 'ident' || p?.kind === 'intermission';
-    const upcoming = p && (p.upcoming || schedule(false, now).channels[number]
-      .find(row => row.id && row.start >= p.end));
+    const later = p ? schedule(false, now).channels[number].filter(row => row.id && row.start >= p.end).slice(0, 5) : [];
+    const upcoming = later[0];
     const firstTicker = tickerItem(number, 0, now, upcoming);
     let tickerPosition = 0, nextTickerAt = now + 8000;
     const branding = `<div class="player-station-brand">
@@ -191,13 +261,11 @@ const Broadcast = (() => {
         <span>${e(firstTicker.title)}</span></span></div>
       ${channelLogo(number)}
     </div>`;
-    const screen = ident ? `<div class="station-ident">
-      <span class="station-ident-logo">${channelLogo(number)}</span>
-      ${p?.kind === 'intermission' ? '<p>Intermission</p>' : ''}
-      ${upcoming ? `<p><b>Up next</b> ${e(upcoming.title)} · ${time.format(upcoming.start)} UK</p>` : ''}</div>`
-      : closedown ? `<div class="overtime-closedown"><span>${e(byNumber(number).channel.name.toUpperCase())}</span>
-      <strong>OFF AIR</strong><p>Back at ${p ? time.format(p.end) : ''} UK time</p>${number === '103' ? '' : button('tune', 'Watch Overtime Gold', '103')}</div>`
-      : '';
+    const kind = p?.kind === 'ident' ? 'sting' : p?.kind;
+    const fullSeconds = closedown && timeline && now - p.start < 1500 ?
+      StationIdent.assetFor({ number, kind: 'full' })?.durationSeconds || 0 : 0;
+    const signOff = fullSeconds && p.start + fullSeconds * 1000 <= p.end ? fullSeconds : 0;
+    const screen = ident || closedown ? identScreen(number, kind, p.start, p.end, later, now, signOff) : '';
     const description = closedown || ident ? '' : available ? [labels[p.kind], p.description].filter(Boolean).map(e).join(' · ') :
       'Intermission · ' + e(p?.block || byNumber(number).channel.name);
     app.play({
@@ -206,11 +274,20 @@ const Broadcast = (() => {
       live: p?.kind === 'live', fallback: available || screen ? '' : p?.id ?
         'This programme is temporarily unavailable.' : 'No playable programme fits this slot.'
     });
+    if (ident) StationIdent.start({ number, kind: kind === 'sting' ? 'sting' : 'loop', start: p.start, end: p.end });
+    if (signOff) StationIdent.start({ number, kind: 'full', start: p.start, end: p.start + signOff * 1000 });
+    if (p && !closedown) {
+      const following = schedule(false, now).channels[number].find(row => row.start === p.end);
+      if (following?.kind === 'ident') StationIdent.preload(number, 'sting');
+      if (following?.kind === 'off_air') StationIdent.preload(number, 'full');
+    }
     clearInterval(tuneTimer);
+    clearTimeout(tuneBoundary);
     const key = JSON.stringify([p?.id, p?.start, p?.kind, Boolean(available)]);
-    tuneTimer = setInterval(() => {
+    const update = () => {
       if (!document.getElementById('broadcast-player')) {
         clearInterval(tuneTimer);
+        clearTimeout(tuneBoundary);
         return;
       }
       const t = Date.now(), next = current(number, t);
@@ -228,10 +305,19 @@ const Broadcast = (() => {
         title.textContent = item.title;
         title.title = item.title;
       }
+      const count = panel.querySelector('[data-ident-countdown]');
+      if (count) count.textContent = countdown((closedown ? p.end : upcoming?.start || p.end) - t);
+      const nextLater = panel.querySelector('[data-ident-later]');
+      if (nextLater) {
+        const item = later[1 + Math.floor(t / 8000) % (later.length - 1)];
+        nextLater.textContent = 'Later · ' + time.format(item.start) + ' UK · ' + item.title;
+      }
       const eligible = Boolean(next?.id && ApprovedNetwork.cleared(entry(next.id)));
-      if (JSON.stringify([next?.id, next?.start, next?.kind, eligible]) !== key) tune(number);
-
-    }, 1000);
+      if (JSON.stringify([next?.id, next?.start, next?.kind, eligible]) !== key) tune(number, false, !closedown);
+    };
+    tuneTimer = setInterval(update, 1000);
+    if (p && Number.isFinite(p.end)) tuneBoundary = setTimeout(update, Math.max(0, p.end - Date.now()));
+    update();
   }
 
   function lastProgramme(number, plan, t) {
@@ -571,6 +657,7 @@ const Broadcast = (() => {
 
   async function init(bridge) {
     app = bridge;
+    StationIdent.load().catch(() => {});
     catalogue = ProgrammeCatalogue.connect(state, persist, app.request, app.duration, app.connected);
     document.addEventListener('click', click);
     document.addEventListener('change', change);
@@ -602,5 +689,5 @@ const Broadcast = (() => {
     return '<h2>Reviewed broadcast programmes</h2><ul class="broadcast-guide">' +
       rows.map(row => '<li>' + button('ondemand', row.title, row.id) + '</li>').join('') + '</ul>';
   }
-  return { init, render, library, reviewPanel, connectionChanged };
+  return { init, render, library, reviewPanel, identSettings, connectionChanged };
 })();
