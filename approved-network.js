@@ -386,6 +386,8 @@ const ApprovedNetwork = (() => {
         v.duration < 60 && !(def.shortForm === true && v.reviewed && v.kind !== 'promotion')) return false;
     if (def.id === 'time-team-classics') return v.kind === 'episode' &&
       v.duration >= 1200 && v.duration <= 4500 && v.sequence?.verified === true;
+    if (def.id === 'mlw-fusion') return v.kind === 'episode' && v.duration >= 1500 &&
+      !/\b(?:full match|highlights|compilation|best of)\b/.test(text(v.title || v.identity));
     if (def.id === 'wcw-nitro') return v.kind === 'episode' && v.duration >= 2400 &&
       !/\b(?:best (?:singles |tag team )?matches|best of|compilation|highlights|recap)\b/.test(text(v.title || v.identity));
     if ((seriesMode(def.mode) || def.episodeOrder) && ['compilation', 'event replay', 'highlight', 'multipart'].includes(v.kind)) return false;
@@ -401,7 +403,7 @@ const ApprovedNetwork = (() => {
     return sequence.run;
   }
 
-  function plan(network, catalogue, { firstDay = time.civil(Date.now()), days = 7, proxy = false, history = [], cursors: initial = {}, episodeHistory = {}, visibleFrom = firstDay } = {}) {
+  function plan(network, catalogue, { firstDay = time.civil(Date.now()), days = 7, proxy = false, history = [], cursors: initial = {}, episodeHistory = {}, visibleFrom = firstDay, frozen = {} } = {}) {
     const out = Object.fromEntries(network.channels.map(c => [c.number, []]));
     const ledger = [...history];
     const last = new Map();
@@ -437,18 +439,43 @@ const ApprovedNetwork = (() => {
         if (previous.broadcastDate < broadcastDate) cursors[key] = Math.max(cursors[key] || 1, previous.next);
       }
       const allowed = new Set(catalogue.filter(v => eligible(v, cutoff, proxy)));
+      const locked = frozen[broadcastDate] || {};
       const queues = network.channels.map(({ number }) => {
         const open = opening(network, number, day);
-        return { number, cursor: open, open, nextOpening: opening(network, number, day + DAY),
-          entries: [...(network.parents.get(number + ':' + weekday) || [])], previous: null };
+        const prefix = locked[number] || [];
+        const boundary = Math.max(open, prefix.at(-1)?.end || open);
+        const previous = prefix.at(-1)?.id ? prefix.at(-1) : null;
+        return { number, cursor: boundary, open, nextOpening: opening(network, number, day + DAY),
+          entries: (network.parents.get(number + ':' + weekday) || [])
+            .filter(row => time.at(day, time.min(row.targetTime)) >= boundary), previous };
       });
+      const lockedAirings = Object.values(locked).flat().filter(row => row.id).sort((a, b) => a.start - b.start);
+      for (const row of lockedAirings) {
+        record(row);
+        if (row.progression) cursors[row.progression.key] = Math.max(cursors[row.progression.key] || 1, row.progression.next);
+      }
+      for (const q of queues) {
+        const blocks = new Map();
+        for (const row of locked[q.number] || []) {
+          if (!row.id || !row.reservation || row.catchup) continue;
+          const id = row.reservation.id, target = row.reservation.target;
+          const key = id + ':' + target;
+          if (!blocks.has(key)) blocks.set(key, { id, name: network.definitions.get(id)?.name || row.title,
+            key: q.number + ':' + target, end: row.end, rows: [] });
+          const block = blocks.get(key);
+          block.rows.push(row);
+          block.end = row.end;
+        }
+        airedBlocks.get(q.number).push(...blocks.values());
+      }
       const keep = day >= visibleFrom;
+      if (keep) for (const [number, rows] of Object.entries(locked)) out[number].push(...rows);
       const add = (q, row) => {
         if (keep) out[q.number].push({ ...row, channel: q.number, broadcastDate });
       };
-      const gap = (q, end, kind = 'intermission') => {
+      const gap = (q, end, kind = 'intermission', diagnostics) => {
         if (end <= q.cursor) return;
-        add(q, { id: null, kind, title: kind === 'off_air' ? 'Off Air' : 'Station ident', start: q.cursor, end });
+        add(q, { id: null, kind, title: kind === 'off_air' ? 'Off Air' : 'Station ident', start: q.cursor, end, ...(diagnostics ? { diagnostics } : {}) });
         q.cursor = end;
         q.previous = null;
       };
@@ -469,7 +496,7 @@ const ApprovedNetwork = (() => {
         const diagnosticKey = reservation ? [q.number, definition.id,
           definition.id === reservation.id ? reservation.target : q.reservationMemberTarget,
           definition.id === reservation.id ? '' : reservation.id].join('|') : null;
-        const diag = diagnosticKey ? decisions[diagnosticKey] ||= {} : null;
+        const diag = diagnosticKey ? decisions[diagnosticKey] ||= {} : q.gapChecks;
         const reject = reason => {
           if (diag) diag[reason] = (diag[reason] || 0) + 1;
           return false;
@@ -594,6 +621,7 @@ const ApprovedNetwork = (() => {
       const fillGap = (q, end) => {
         if (end <= q.cursor) return;
         const start = q.cursor + (q.previous ? TRANSITION : 0);
+        q.gapChecks = {};
         const canMarathon = (q.number === '103' && weekday === 'Thu' &&
           !q.entries.some(row => ['wcw-nitro', 'from-the-vault'].includes(row.id))) ||
           (q.number !== '103' && ['Sat', 'Sun'].includes(weekday));
@@ -652,12 +680,14 @@ const ApprovedNetwork = (() => {
         const rerun = (!next || next.mode === 'archive_repeat') && blockReplay(q, end);
         if (rerun && rerun.ready === q.cursor) {
           airReplay(q, rerun, end);
+          q.gapChecks = null;
           return;
         }
         // Fill one item at a time to arbitrate overlap with the other stations.
         if (!next || !air(q, next.v, next.def, q.cursor, next.mode, end)) {
-          gap(q, rerun ? Math.min(end, rerun.ready) : end);
+          gap(q, rerun ? Math.min(end, rerun.ready) : end, 'intermission', q.gapChecks);
         }
+        q.gapChecks = null;
       };
 
       while (queues.length) {

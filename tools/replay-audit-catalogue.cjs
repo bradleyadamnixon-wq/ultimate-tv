@@ -3,8 +3,11 @@ const engine = require('../approved-network.js');
 const register = require('../programme-register.json');
 
 const [, , cataloguePath, schedulePath] = process.argv;
-if (!cataloguePath) throw Error('Usage: node tools/replay-audit-catalogue.cjs CATALOGUE_JSON [SCHEDULE_JSON]');
-const catalogue = JSON.parse(fs.readFileSync(cataloguePath, 'utf8'));
+if (!cataloguePath) throw Error('Usage: node tools/replay-audit-catalogue.cjs CATALOGUE_JSON [SCHEDULE_JSON] or COMPLETE_AUDIT_JSON');
+const input = JSON.parse(fs.readFileSync(cataloguePath, 'utf8'));
+const bundle = input.schema === 'ultimate-tv-complete-audit-v1' ? input : null;
+const catalogue = bundle?.catalogue || input;
+if (bundle && bundle.revision !== catalogue.scheduleRevision) throw Error('Complete audit revisions differ.');
 if (catalogue.schema !== 'ultimate-tv-audit-catalogue-v1' || catalogue.registerVersion !== register.version ||
     !catalogue.replay?.settings || !Array.isArray(catalogue.replay.scheduledVideos)) {
   throw Error('Expected an audit catalogue with complete replay inputs and a matching programme register.');
@@ -12,10 +15,10 @@ if (catalogue.schema !== 'ultimate-tv-audit-catalogue-v1' || catalogue.registerV
 const { scheduledVideos, settings, activeOccurrences, programmingFreshnessHours } = catalogue.replay;
 const network = engine.compile({ ...register, activeOccurrences, programmingFreshnessHours });
 const plan = engine.plan(network, scheduledVideos, settings);
-if (!schedulePath) {
+if (!schedulePath && !bundle) {
   process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
 } else {
-  const schedule = JSON.parse(fs.readFileSync(schedulePath, 'utf8'));
+  const schedule = schedulePath ? JSON.parse(fs.readFileSync(schedulePath, 'utf8')) : bundle.schedule;
   const day = schedule.days?.find(row => row.broadcastDate === catalogue.broadcastDate);
   if (day?.scheduleRevision !== catalogue.scheduleRevision) throw Error('The schedule and catalogue revisions differ.');
   const scopeStart = Date.parse(day.midnightLockCutoff);
