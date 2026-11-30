@@ -235,3 +235,21 @@ const actualNitroCompilation = { ...wcw, kind: 'episode', duration: 5250,
   title: 'FULL EPISODE: Nitro’s best singles matches of 2000 | WCW Monday Nitro, Jan. 1, 2001' };
 assert.ok(!engine.supports(actualNitroCompilation, nitro, compiled));
 console.log('PASS the Nitro recap observed in the Monday device audit cannot fill the chronological appointment');
+
+const flagshipNetwork = { ...protectedSchedule, parents: new Map([
+  ['101:Tue', [edition('reserved', '14:00', { kind: 'premiere_or_archive' })]]
+]) };
+const anotherArchiveEdition = make(7, { matches: ['vault'], duration: 1800 });
+const protectedTomorrow = engine.plan(flagshipNetwork, [reservedEdition, anotherArchiveEdition],
+  { firstDay: EPOCH, days: 2 });
+assert.ok(protectedTomorrow.ledger.some(row => row.id === anotherArchiveEdition.id && row.broadcastDate === '2026-11-30'));
+assert.ok(!protectedTomorrow.ledger.some(row => row.id === reservedEdition.id && row.broadcastDate === '2026-11-30'));
+assert.ok(protectedTomorrow.ledger.some(row => row.id === reservedEdition.id && row.broadcastDate === '2026-12-01' &&
+  row.reservation?.id === 'reserved'));
+
+const wrongNumber = { ...excavation, id: 'FIXTURE0030',
+  sequence: { ...excavation.sequence, position: 3 } };
+const earlierRun = engine.plan(compiled, [excavation, wrongNumber], { firstDay: EPOCH, days: 2 });
+assert.ok(earlierRun.ledger.some(row => row.id === excavation.id));
+assert.ok(!earlierRun.ledger.some(row => row.id === wrongNumber.id));
+console.log('PASS next-day flagship protection and sequential episodes do not skip a missing predecessor');

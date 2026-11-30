@@ -284,6 +284,35 @@ const ApprovedNetwork = (() => {
         !row.matches.some(id => id !== 'engineering-gone-wrong' && network.programmes.get(id)?.episodeOrder)) {
       evidence.set('engineering-gone-wrong', 'Named standalone engineering format');
     }
+    const blockSource = id => (network.blocks.get(id)?.sources || []).map(key).includes(row.handle);
+    if (row.handle === 'thehockeyguy' && row.duration >= 300 && row.duration <= 2700 &&
+        /\b(?:nhl news|injury updates?|waiver claims?|league news)\b/.test(title) && row.kind === 'feature') {
+      evidence.set('thg-news', 'Registered hockey news creator and explicit news format');
+    }
+    if (blockSource('from-the-vault') && row.kind === 'event replay' &&
+        /\bfull match\b/.test(title) && /\b(?:19\d{2}|20[012]\d)\b/.test(title)) {
+      evidence.set('from-the-vault', 'Official complete individual match with an archive year');
+    }
+    if (row.handle === 'geofftech2' && row.duration >= 480 && row.duration <= 3600 &&
+        ['feature', 'documentary'].includes(row.kind) && /\b(?:station|railway|underground|train|transport)\b/.test(title)) {
+      evidence.set('geoff-transport-hour', 'Registered lead creator and transport subject');
+    }
+    if (row.handle === 'simonwilson12' && row.duration >= 1500 && row.duration <= 5400 &&
+        row.kind === 'feature' && /\b(?:train|road trip|sleeper|travel|i (?:took|flew|went)|visited)\b/.test(title) &&
+        /\b(?:america|american|europe|africa|asia|australia|kazakhstan|italy|france|japan|sleeper train)\b/.test(title)) {
+      evidence.set('simon-world', 'Registered lead creator and full travel adventure');
+    }
+    if (blockSource('world-at-war') && row.duration >= 1200 && row.duration <= 7200 &&
+        ['feature', 'documentary'].includes(row.kind) &&
+        /\b(?:second world war|world war (?:2|ii)|ww2|wwii|first world war|world war (?:1|i)|ww1)\b/.test(title) &&
+        !/\b(?:graphic footage|raw footage|uncensored|executions?)\b/.test(title + ' ' + details)) {
+      evidence.set('world-at-war', 'Approved historian and explicit wartime documentary subject');
+    }
+    const standaloneTruckRoute = row.handle === 'joedobsongaming' && row.kind === 'feature' &&
+      row.duration >= 1200 && row.duration <= 4500 && /\beuro truck simulator 2\b/.test(title) &&
+      /\b(?:hauling|taking|crossing|driving|on the road)\b/.test(title) &&
+      !/\b(?:episode|part|preview)\b/.test(title);
+    if (standaloneTruckRoute) evidence.set('simulation-station', 'Commissioned standalone Euro Truck Simulator 2 route');
     const matches = [...evidence.keys()];
     if (!matches.length) return row;
 
@@ -306,7 +335,7 @@ const ApprovedNetwork = (() => {
           verified: true, track: seriesMode(network.definitions.get(matches[0]).mode) ? 'classic' : 'current' };
       }
     }
-    return { ...row, matches, sequence, ruleEvidence: Object.fromEntries(evidence), marathonApproved: evidence.has('tna-marathons') };
+    return { ...row, matches, sequence, simulationTheme: standaloneTruckRoute ? 'Euro Truck Simulator 2' : undefined, ruleEvidence: Object.fromEntries(evidence), marathonApproved: evidence.has('tna-marathons') };
   }
 
   function opening(network, channel, day) {
@@ -442,6 +471,8 @@ const ApprovedNetwork = (() => {
           if (!allowed.has(v)) return reject('eligibility');
           if (!filter(v)) return reject('repeatOrRotation');
           if (!supports(v, definition, network)) return reject('programmeRule');
+          if (definition.id === 'simulation-station' &&
+              v.simulationTheme !== network.programmes.get(definition.id)?.dayThemes?.[weekday]) return reject('dayTheme');
           if (start + v.duration * 1000 > end) return reject('runtimeExceedsWindow');
           if (conflict(v, start, start + v.duration * 1000)) return reject('simultaneousDuplicate');
           if ((v.kind === 'marathon') !== marathon || marathon && !proxy && v.marathonApproved !== true) return reject('format');
@@ -504,11 +535,14 @@ const ApprovedNetwork = (() => {
         return true;
       }
 
+      const replayedToday = new Set();
       function blockReplay(q, end, reservationId) {
         const explicit = Boolean(reservationId);
         const selected = airedBlocks.get(q.number).flatMap(block => {
           if (explicit && block.id !== reservationId || q.cursor - block.end >= 7 * DAY ||
               block.rerunDay === broadcastDate) return [];
+          if (!explicit && replayedToday.has(q.number + ':' + block.id)) return [];
+          if (!explicit && q.entries.some(row => row.kind !== 'repeat' && row.id === block.id)) return [];
           if (!explicit && q.entries.some(row => row.kind === 'repeat' && row.id === block.id)) return [];
           const ready = Math.max(q.cursor, explicit ? 0 : block.holdUntil || 0, block.end + (explicit ? 0 : 2 * 3600000));
           let next = ready + (q.previous && ready === q.cursor ? TRANSITION : 0);
@@ -516,6 +550,8 @@ const ApprovedNetwork = (() => {
             const video = byId.get(row.id);
             if (!allowed.has(video) || !supports(video, network.definitions.get(row.programmeId), network)) return [];
             if (!fresh(network, network.definitions.get(row.programmeId), video, next)) return [];
+            if (!explicit && (byIdentity.get(video.identity || video.id) || []).some(airing =>
+              airing.start >= cutoff && (airing.catchup || airing.kind === 'archive_repeat'))) return [];
             const finish = next + video.duration * 1000;
             if (next >= midnight || finish > end || conflict(video, next, finish)) return [];
             next = finish + TRANSITION;
@@ -532,6 +568,7 @@ const ApprovedNetwork = (() => {
           air(q, byId.get(row.id), network.definitions.get(row.programmeId), q.cursor, 'block_rerun', end, metadata);
         }
         block.rerunDay = broadcastDate;
+        replayedToday.add(q.number + ':' + block.id);
       }
 
       const archiveByChannel = Object.fromEntries(network.channels.map(({ number }) => [number,
@@ -558,12 +595,23 @@ const ApprovedNetwork = (() => {
             if (recoverySlot && (item.sequence ||
                 !['episode', 'documentary', 'event replay', 'feature', 'podcast', 'compilation'].includes(item.kind) ||
                 /news|preview|reaction|highlights|daily/.test(def.id + ' ' + text(def.name)))) return false;
-            const reservations = q.entries.filter(reservation => reservation.kind !== 'repeat' &&
-              (item.matches.includes(reservation.id) || reservation.members.some(member => item.matches.includes(member.id))));
+            const matches = effectiveMatches(network, item);
+            const linked = reservation => reservation.kind !== 'repeat' &&
+              (matches.includes(reservation.id) || reservation.members.some(member => matches.includes(member.id)));
+            // Preserve the first eligible airing of both today's and tomorrow's flagship editions.
+            const tomorrow = network.parents.get(q.number + ':' + time.dow(day + DAY)) || [];
+            if (!last.has(item.identity || item.id) && tomorrow.some(reservation => {
+              if (!linked(reservation)) return false;
+              const programme = network.definitions.get(reservation.id);
+              const target = time.at(day + DAY, time.min(reservation.targetTime));
+              return (item.sequence || reservation.kind === 'premiere_or_archive' || programme?.mode === 'fixed_premiere') &&
+                fresh(network, programme, item, target);
+            })) return false;
+            const reservations = q.entries.filter(linked);
             if (reservations.length) {
               const [reservation] = reservations;
               const reserved = network.definitions.get(reservation.id);
-              if (reservations.length > 1 || network.blocks.has(reservation.id) || reservation.members.length ||
+              if (item.sequence || reservations.length > 1 || network.blocks.has(reservation.id) || reservation.members.length ||
                   !reserved || seriesMode(reserved.mode) || reserved.episodeOrder) return false;
               const target = time.at(day, time.min(reservation.targetTime));
               const limit = reservation.targetEnd ?

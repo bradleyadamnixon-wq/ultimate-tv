@@ -183,6 +183,48 @@ const ScheduleAudit = (() => {
       stations };
   }
 
+  function catalogueExport({ plan, network, candidates, scheduled, engine, creatorDiscovery, discovery, eligible }) {
+    const cutoff = time.at(plan.day, 0);
+    const candidateById = new Map(candidates.map(row => [row.id, row]));
+    const scheduledById = new Map(scheduled.map(row => [row.id, row]));
+    const copyVideo = row => {
+      const { id, title, handle, channelId, publishedAt, duration, kind, identity, matches, flags, reviewed,
+        clearance, disposition, embeddable, uk, public: publicVideo, ageAppropriate, checkedAt, verifiedAt,
+        approvedAt, admissionCutoff, manualBootstrap, sequence, originalEventAt, originalBroadcastAt, simulationTheme,
+        marathonApproved, publicDescription } = row;
+      return { id, title, handle, channelId, publishedAt, duration, kind, identity, matches, flags, reviewed,
+        clearance, disposition, embeddable, uk, public: publicVideo, ageAppropriate, checkedAt, verifiedAt,
+        approvedAt, admissionCutoff, manualBootstrap, sequence, originalEventAt, originalBroadcastAt, simulationTheme,
+        marathonApproved, publicDescription };
+    };
+    for (const row of scheduled) if (!candidateById.has(row.id)) candidateById.set(row.id, row);
+    return {
+      schema: 'ultimate-tv-audit-catalogue-v1', exportedAt: iso(Date.now()), broadcastDate: civilDate(plan.day),
+      timezone, midnightLockCutoff: iso(cutoff), registerVersion: network.register.version,
+      engineRevision: engine, scheduleRevision: plan.version, preparationTime: iso(plan.preparedAt),
+      lastSuccessfulDiscovery: discovery?.lastSuccess || null, discoveryError: discovery?.error || null, creatorDiscovery,
+      replay: { settings: plan.replaySettings, activeOccurrences: network.register.activeOccurrences || [],
+        programmingFreshnessHours: network.register.programmingFreshnessHours || {},
+        scheduledVideos: scheduled.map(copyVideo) },
+      candidates: [...candidateById.values()].map(row => {
+        const selectionRow = scheduledById.get(row.id);
+        const reasons = [];
+        if (row.disposition === 'metadata_not_retained') reasons.push('metadataNotRetained');
+        if (Date.parse(row.publishedAt) >= cutoff) reasons.push('midnightLock');
+        if (row.uk === false) reasons.push('regionalRestriction');
+        if (row.embeddable === false) reasons.push('embeddingRestricted');
+        if (row.public === false) reasons.push('notPublicRecordedUpload');
+        if (row.ageAppropriate === false) reasons.push('ageRestriction');
+        if (!(row.duration > 0) && row.disposition !== 'metadata_not_retained') reasons.push('missingRuntime');
+        if (row.flags?.length) reasons.push(...row.flags);
+        const eligibleAtCutoff = Boolean(selectionRow && eligible(selectionRow, cutoff));
+        if (!selectionRow && !reasons.length) reasons.push('notClearedForScheduler');
+        if (selectionRow && !eligibleAtCutoff && !reasons.length) reasons.push('verificationOrApprovalNotEffective');
+        return { ...copyVideo(row), inSchedulerInput: Boolean(selectionRow), eligibleAtCutoff, eligibilityReasons: [...new Set(reasons)] };
+      })
+    };
+  }
+
   function database() {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open('ultimate-tv-schedule-audit', 1);
@@ -335,6 +377,6 @@ const ScheduleAudit = (() => {
           ).join('')}</ul></details></section>`).join('')}`).join('')}</html>`;
   }
 
-  return { build, read, save, observe, report, csv, html, civilDate };
+  return { build, read, save, observe, report, csv, html, civilDate, catalogueExport };
 })();
 if (typeof module !== 'undefined') module.exports = ScheduleAudit;

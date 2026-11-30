@@ -42,6 +42,24 @@ const manifest = require('../network-catalogue.json');
     };
     const [body, name] = await exportSchedule('json');
     const report = JSON.parse(body);
+    const catalogueDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download audit catalogue' }).click();
+    const catalogueFile = await catalogueDownload;
+    const auditCatalogue = JSON.parse(await fs.readFile(await catalogueFile.path(), 'utf8'));
+    assert.equal(auditCatalogue.creatorDiscovery.length, 75);
+    assert.equal(auditCatalogue.scheduleRevision, report.days[0].scheduleRevision);
+    assert.equal(auditCatalogue.candidates.find(row => row.id === id).eligibleAtCutoff, true);
+    const replayRegister = { ...register, activeOccurrences: auditCatalogue.replay.activeOccurrences,
+      programmingFreshnessHours: auditCatalogue.replay.programmingFreshnessHours };
+    const engine = require('../approved-network.js');
+    const replay = engine.plan(engine.compile(replayRegister), auditCatalogue.replay.scheduledVideos, auditCatalogue.replay.settings);
+    for (const station of report.days[0].stations) {
+      const expected = station.timeline.filter(row => row.videoId).map(row => [row.videoId, Date.parse(row.generatedStart)]);
+      const actual = replay.channels[station.channel].filter(row => row.id && row.broadcastDate === '2026-11-30')
+        .map(row => [row.id, row.start]);
+      assert.deepEqual(actual, expected);
+    }
+    assert.match(await page.locator('.broadcast-guide').innerText(), /Uploaded 29 Nov 2026/);
     assert.equal(name, 'Ultimate-TV-Schedule-2026-11-30.json');
     assert.equal(report.timezone, 'Europe/London');
     const [today] = report.days;
@@ -81,6 +99,6 @@ const manifest = require('../network-catalogue.json');
     assert.ok(JSON.parse(historic).days[0].originalSchedule.stations[0].timeline.some(row => row.videoId === id));
     assert.ok(JSON.parse(historic).days[0].finalRecordedTimeline[0].timeline.some(row => row.videoId === id && row.observedStart));
     assert.deepEqual(errors, []);
-    console.log('PASS seven-station JSON, CSV, HTML, observed playback, provisional dates, revisions and recorded history');
+    console.log('PASS seven-station schedule and catalogue replay, visible upload date, playback observations and recorded history');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

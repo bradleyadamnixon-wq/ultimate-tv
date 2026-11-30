@@ -1,11 +1,14 @@
 const Broadcast = (() => {
   const DAY = 86400000;
-  const SCHEDULE_REVISION = 'approved-network-v018-12';
+  const SCHEDULE_REVISION = 'approved-network-v018-13';
   let network, networkData, byVideo;
   let auditRecords = [], auditError = '', auditOpen = false;
   const auditOptions = { 'audit-date': 'today', 'audit-station': '', 'audit-format': 'json' };
   const STORE = 'ultimate-tv-broadcast-v2';
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+  const uploadTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'medium'
+  });
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'short' });
   const labels = { programme: 'Programme', marathon: 'Marathon', full: 'Full episode', standalone: 'Standalone', documentary: 'Documentary',
     archive: 'Archive', archive_repeat: 'Archive repeat', block_rerun: 'Block rerun', highlight: 'Highlights', analysis: 'Post-match analysis', clip: 'Short clip', recording: 'Livestream recording',
@@ -88,7 +91,7 @@ const Broadcast = (() => {
       if (row.end <= t && row.end >= t - 30 * DAY) history.set(row.channel + ':' + row.start, row);
     }
     state.approvedHistory = [...history.values()].filter(row => row.end >= t - 30 * DAY);
-    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version, preparedAt: t };
+    state.approvedSchedule = { ...plan, ledger: plan.ledger.filter(row => row.end >= t - 30 * DAY), day: today, version, preparedAt: t, replaySettings: structuredClone(settings) };
     persist();
     saveAudit(state.approvedSchedule, today, t);
     return state.approvedSchedule;
@@ -125,6 +128,7 @@ const Broadcast = (() => {
     if (!control || !master) return;
     const { broadcast: task, value: id } = control.dataset;
     if (task === 'downloadSchedule') return downloadSchedule();
+    if (task === 'downloadCatalogue') return downloadCatalogue();
     if (task === 'previewIdent') return previewIdent();
     if (task === 'openReview') {
       app.go('Settings');
@@ -358,7 +362,7 @@ const Broadcast = (() => {
     const age = Number.isFinite(elapsed) ? elapsed >= 24 ? Math.floor(elapsed / 24) + ' days old' : elapsed + 'h old' : '';
     const sequence = video.sequence?.verified ? video.sequence : null;
     return [
-      Number.isFinite(uploaded) ? 'Uploaded ' + date.format(uploaded) + ' ' + time.format(uploaded) + ' UK' : '',
+      Number.isFinite(uploaded) ? 'Uploaded ' + uploadTime.format(uploaded) + ' UK' : '',
       age, original ? 'Original date ' + original : '',
       sequence ? ['season-' + (sequence.runOrder ?? '') === sequence.run ? 'Series ' + sequence.runOrder : '',
         'Episode ' + sequence.position].filter(Boolean).join(' · ') : ''
@@ -446,7 +450,8 @@ const Broadcast = (() => {
           option(row.broadcastDate, row.broadcastDate, auditOptions['audit-date'])).join('')}</select></label>
       <label>Stations <select id="audit-station">${option('', 'All seven stations', auditOptions['audit-station'])}${guideChannels(auditOptions['audit-station'])}</select></label>
       <label>File format <select id="audit-format">${option('json', 'JSON', auditOptions['audit-format'])}${option('csv', 'CSV', auditOptions['audit-format'])}
-        ${option('html', 'HTML', auditOptions['audit-format'])}</select></label>${button('downloadSchedule', 'Download Schedule')}</div>
+        ${option('html', 'HTML', auditOptions['audit-format'])}</select></label>${button('downloadSchedule', 'Download Schedule')}
+      ${button('downloadCatalogue', 'Download audit catalogue')}</div>
       <p>Today · ${percent(sum('fulfilled'), active)} of active reservations fulfilled ·
         ${percent(sum('programmingHoursWithinOperatingDay'), sum('operatingHours'))} programming coverage ·
         ${percent(sum('transitionHours') + sum('intermissionHours'), sum('operatingHours'))} idents ·
@@ -464,6 +469,25 @@ const Broadcast = (() => {
       }).join('') || ''}</ul>
       <ul>${issueRows.map(row => `<li>${row.channel} · ${e(row.programmeName)} · ${e(row.outcomeLabel)} · ${e(row.reason)}</li>`).join('')}</ul></details>
     </section>`;
+  }
+
+  function downloadCatalogue() {
+    const plan = schedule();
+    const scheduled = networkData.videos.concat(Object.values(state.localClearance || {}).filter(row => !byVideo.has(row.id)))
+      .filter(ApprovedNetwork.cleared);
+    const candidates = new Map(auditCatalogue().map(row => [row.id, row]));
+    for (const [handle, scan] of Object.entries(state.creatorScan || {})) {
+      for (const id of Object.keys(scan.items)) {
+        if (!candidates.has(id)) candidates.set(id, { id, handle, disposition: 'metadata_not_retained' });
+      }
+    }
+    const payload = ScheduleAudit.catalogueExport({ plan, network, candidates: [...candidates.values()], scheduled,
+      engine: SCHEDULE_REVISION, creatorDiscovery: creatorDiscovery(), discovery: state.auditDiscovery,
+      eligible: (row, cutoff) => ApprovedNetwork.eligible(row, cutoff, false) });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }));
+    Object.assign(document.createElement('a'), { href: url,
+      download: 'Ultimate-TV-Audit-Catalogue-' + payload.broadcastDate + '.json' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function downloadSchedule() {
@@ -665,7 +689,7 @@ const Broadcast = (() => {
     const day = UTV.civil(now);
     const cutoff = UTV.at(day, 0);
     const refreshDay = now < UTV.at(day, 4 * 60) ? day - DAY : day;
-    const slot = bootstrap ? 'bootstrapScan' : 'editorialScan';
+    const slot = bootstrap ? 'bootstrapScan' : 'editorialScan2';
     const cycle = bootstrap ? day : refreshDay;
     const previous = state[slot];
     if (automatic && (previous?.completedDay === cycle || now - lastDiscovery < 15 * 60000)) return;
@@ -688,7 +712,7 @@ const Broadcast = (() => {
       resume.completedDay = cycle;
       state.auditDiscovery = { lastSuccess: new Date().toISOString(), error: resume.failed ?
         resume.failed + ' source playlists unavailable' : null };
-      if (bootstrap && refreshDay === day) state.editorialScan = { day, completedDay: day };
+      if (bootstrap && refreshDay === day) state.editorialScan2 = { day, completedDay: day };
       const plan = schedule(true);
       const stationCount = Object.values(plan.channels).filter(rows => rows.some(row =>
         row.id && row.broadcastDate === new Date(day).toISOString().slice(0, 10))).length;
@@ -760,7 +784,7 @@ const Broadcast = (() => {
     // Recheck older editions by ID even when they have fallen off recent uploads playlists.
     const handles = new Set(sources.map(([handle]) => handle));
     const due = Object.values(state.localClearance || {}).filter(row => handles.has(row.handle) &&
-      (!row.editorialRules || t - Date.parse(row.verifiedAt || row.checkedAt) >= 21 * DAY))
+      (row.editorialRules !== SCHEDULE_REVISION || t - Date.parse(row.verifiedAt || row.checkedAt) >= 21 * DAY))
       .sort((a, b) => Date.parse(a.verifiedAt || a.checkedAt) - Date.parse(b.verifiedAt || b.checkedAt));
     for (const row of due.slice(0, 50)) ids.set(row.id, network.creators.get(row.handle));
     const entries = [...ids.keys()];
@@ -778,10 +802,10 @@ const Broadcast = (() => {
         if (approved && row && reviewable(row) && approved.reviewed) {
           Object.assign(approved, { duration: row.duration, title: row.title, kind: row.kind, flags: row.flags,
             public: row.public, uk: row.uk, ageAppropriate: row.ageAppropriate, embeddable: row.embeddable,
-            editorialRules: true, verifiedAt: row.checkedAt });
+            editorialRules: SCHEDULE_REVISION, verifiedAt: row.checkedAt });
         } else if (ApprovedNetwork.cleared(row)) {
           const previous = approved || row;
-          (state.localClearance ||= {})[id] = { ...row, editorialRules: true, checkedAt: previous.checkedAt,
+          (state.localClearance ||= {})[id] = { ...row, editorialRules: SCHEDULE_REVISION, checkedAt: previous.checkedAt,
             approvedAt: previous.approvedAt, verifiedAt: row.checkedAt,
             admissionCutoff: previous.admissionCutoff ?? cutoff };
         } else if (approved) {
